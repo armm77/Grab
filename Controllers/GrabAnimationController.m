@@ -39,7 +39,7 @@ static const NSTimeInterval kTravelTickInterval = 0.016;  // ~60 fps
 @implementation GrabAnimationController
 
 /// Returns the destination point (bottom-left of the panel at its final position).
-- (NSPoint)_finalPanelOrigin {
+- (NSPoint)finalPanelOrigin {
     NSRect screenFrame = [[NSScreen mainScreen] visibleFrame];
     return NSMakePoint(
         screenFrame.origin.x + screenFrame.size.width  - kPanelSize - 3,
@@ -76,7 +76,7 @@ static const NSTimeInterval kTravelTickInterval = 0.016;  // ~60 fps
     _pendingTarget     = target;
     _pendingAction     = action;
     _travelOrigin      = startFrame.origin;
-    _travelDestination = [self _finalPanelOrigin];
+    _travelDestination = [self finalPanelOrigin];
     _travelStartTime   = [NSDate timeIntervalSinceReferenceDate];
 
     // Start travel timer on main thread.
@@ -146,7 +146,7 @@ static CGFloat linearstep(CGFloat t) {
     [_iconButton setImage:res.cameraEyeImages[0]];
 
     [_motionTimer invalidate];
-    // 74 ms per frame — matches the original OpenStep 4.2 reference timing.
+    // 231 ms per frame (~4.3 fps); a frame only advances if the mouse moved.
     _motionTimer = [NSTimer scheduledTimerWithTimeInterval:0.231
                                                     target:self
                                                   selector:@selector(_motionTick)

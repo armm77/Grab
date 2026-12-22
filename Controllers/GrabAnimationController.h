@@ -47,7 +47,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Returns the screen point where the panel rests in its final position
 /// (bottom-left corner of the panel frame). Used by callers that need to
 /// place the panel directly at the destination when no origin is available.
-- (NSPoint)_finalPanelOrigin;
+- (NSPoint)finalPanelOrigin;
 
 // ── Motion-driven eye animation (Screen and Window capture mode) ─────────────
 

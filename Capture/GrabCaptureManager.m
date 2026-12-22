@@ -262,7 +262,7 @@ static dispatch_once_t     _sharedInstanceToken = 0;
                      action:(SEL)action
              fromMenuOrigin:(NSPoint)menuOrigin {
     NSPoint origin = NSEqualPoints(menuOrigin, NSZeroPoint)
-                     ? [_animationController _finalPanelOrigin]
+                     ? [_animationController finalPanelOrigin]
                      : menuOrigin;
     [_animationController createPanelWithImage:image
                                         target:self
