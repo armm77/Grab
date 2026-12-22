@@ -588,7 +588,8 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 }
 
 // ── SelectCursor bitmap (16×16, inverted-L shape) ────────────────────────────
-// Matches the original NeXT/OpenStep selection cursor from SelectCursor.tiff.
+// Matches SelectCursor.tiff of the original NeXT/OpenStep Grab; the cursor is
+// built from these bits, so the TIFF itself is not shipped.
 // Format: LSB-first (X11 standard), 2 bytes per row, 16 pixels wide.
 // Hotspot at (0, 0) — the top-left corner of the L.
 static char _selectCursorBits[] = {

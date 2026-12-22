@@ -79,7 +79,6 @@ Grab_RESOURCE_FILES = \
 	Resources/PiePieces.tiff \
 	Resources/PlaceCursor.tiff \
 	Resources/PointerCursor.tiff \
-	Resources/SelectCursor.tiff \
 	Resources/WaitCursor.tiff \
 	Resources/Grab.App.tiff \
 	Resources/HelpPanel.rtf \
