@@ -733,7 +733,23 @@ static void _restoreRegion(Display *dpy, Window root, GC gcCopy,
         return NSZeroRect;
     }
 
-    XGrabKeyboard(display, root, False, GrabModeAsync, GrabModeAsync, CurrentTime);
+    // The keyboard grab is what lets Escape (any key) cancel the selection.
+    // It fails with AlreadyGrabbed while the window manager or a menu still
+    // holds the keyboard right after the click that started the capture, so
+    // retry briefly. If it still fails, carry on: the right mouse button
+    // also cancels, so the user is never stuck in the selection loop.
+    int keyboardResult = GrabNotViewable;
+    for (int attempt = 0; attempt < 10; attempt++) {
+        keyboardResult = XGrabKeyboard(display, root, False,
+                                       GrabModeAsync, GrabModeAsync, CurrentTime);
+        if (keyboardResult == GrabSuccess) break;
+        usleep(20000);
+    }
+    BOOL keyboardGrabbed = (keyboardResult == GrabSuccess);
+    if (!keyboardGrabbed) {
+        NSLog(@"GrabCaptureManager: XGrabKeyboard failed (%d); "
+              @"use the right mouse button to cancel the selection.", keyboardResult);
+    }
 
     int rx = 0, ry = 0;
     int rect_x = 0, rect_y = 0, rect_w = 0, rect_h = 0;
@@ -758,6 +774,12 @@ static void _restoreRegion(Display *dpy, Window root, GC gcCopy,
         switch (ev.type) {
 
             case ButtonPress:
+                if (ev.xbutton.button == Button3) {
+                    NSLog(@"GrabCaptureManager: right button pressed, aborting selection.");
+                    done = 2;
+                    break;
+                }
+                if (btnPressed) break; // another button while dragging
                 if (prev_mx >= 0 && labelW > 0) {
                     _restoreRegion(display, root, gcCopy, bg,
                                    labelX, labelY, labelW, labelH, sw, sh);
@@ -811,7 +833,7 @@ static void _restoreRegion(Display *dpy, Window root, GC gcCopy,
             }
 
             case ButtonRelease:
-                done = 1;
+                if (btnPressed) done = 1;
                 break;
 
             case KeyPress:
@@ -836,7 +858,7 @@ static void _restoreRegion(Display *dpy, Window root, GC gcCopy,
     XFlush(display);
 
     XUngrabPointer(display,  CurrentTime);
-    XUngrabKeyboard(display, CurrentTime);
+    if (keyboardGrabbed) XUngrabKeyboard(display, CurrentTime);
 
     XDestroyImage(bg);
     XFreeGC(display, gcCopy);
