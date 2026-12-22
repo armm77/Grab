@@ -61,9 +61,11 @@
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    // Register Grab as a services provider.
+    // Register Grab as a services provider. Grab's services are static (they
+    // are declared in Info-gnustep.plist), so there is no need to call
+    // NSUpdateDynamicServices() here: it runs make_services and blocks launch
+    // for ~100 ms. The build runs make_services, and Workspace runs it at login.
     [NSApp setServicesProvider:self];
-    NSUpdateDynamicServices();
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
