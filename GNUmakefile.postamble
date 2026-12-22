@@ -5,16 +5,15 @@
 # After the app bundle is assembled, ensure Info-gnustep.plist has the
 # correct NSMainNibFile entry. gnustep-make 2.9.x may leave it empty
 # even when Grab_MAIN_MODEL_FILE is set, depending on the version.
+# Edit through a temporary file: "sed -i" takes different arguments in GNU
+# sed (Linux) and BSD sed (FreeBSD, macOS).
 after-all::
 	@PLIST="$(GNUSTEP_BUILD_DIR)/$(APP_NAME).app/Resources/Info-gnustep.plist"; \
-	if [ -f "$$PLIST" ]; then \
-	    if grep -q 'NSMainNibFile = ""' "$$PLIST" 2>/dev/null; then \
-	        echo "  Patching NSMainNibFile in Info-gnustep.plist..."; \
-	        sed -i 's/NSMainNibFile = "";/NSMainNibFile = "Grab.gorm";/' "$$PLIST"; \
-	    fi; \
-	    if grep -q 'NSPrincipalClass = ""' "$$PLIST" 2>/dev/null; then \
-	        sed -i 's/NSPrincipalClass = "";/NSPrincipalClass = "NSApplication";/' "$$PLIST"; \
-	    fi; \
+	if [ -f "$$PLIST" ] && grep -q -e 'NSMainNibFile = ""' -e 'NSPrincipalClass = ""' "$$PLIST"; then \
+	    echo "  Patching NSMainNibFile/NSPrincipalClass in Info-gnustep.plist..."; \
+	    sed -e 's/NSMainNibFile = "";/NSMainNibFile = "Grab.gorm";/' \
+	        -e 's/NSPrincipalClass = "";/NSPrincipalClass = "NSApplication";/' \
+	        "$$PLIST" > "$$PLIST.tmp" && mv "$$PLIST.tmp" "$$PLIST"; \
 	fi
 	@echo "  Registering Grab services with the system..."; \
 	if which make_services > /dev/null 2>&1; then \
