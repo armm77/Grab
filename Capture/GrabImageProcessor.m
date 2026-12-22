@@ -11,6 +11,39 @@
 */
 
 #import "GrabImageProcessor.h"
+#import <stdatomic.h>
+
+#pragma mark - X11 error trap
+
+static XErrorHandler       _previousXErrorHandler = NULL;
+static _Atomic(Display *)  _trappedDisplay        = NULL;
+static _Atomic(int)        _trappedErrorCode      = Success;
+static dispatch_once_t     _xErrorHandlerToken    = 0;
+
+static int _grabXErrorHandler(Display *display, XErrorEvent *event) {
+    if (display == atomic_load(&_trappedDisplay)) {
+        int expected = Success;
+        atomic_compare_exchange_strong(&_trappedErrorCode, &expected,
+                                       (int)event->error_code);
+        return 0;
+    }
+    return _previousXErrorHandler ? _previousXErrorHandler(display, event) : 0;
+}
+
+void GrabXErrorTrapBegin(Display *display) {
+    dispatch_once(&_xErrorHandlerToken, ^{
+        _previousXErrorHandler = XSetErrorHandler(_grabXErrorHandler);
+    });
+    XSync(display, False); // don't attribute earlier requests to this trap
+    atomic_store(&_trappedErrorCode, Success);
+    atomic_store(&_trappedDisplay, display);
+}
+
+int GrabXErrorTrapEnd(Display *display) {
+    XSync(display, False); // deliver errors for every request made so far
+    atomic_store(&_trappedDisplay, NULL);
+    return atomic_exchange(&_trappedErrorCode, Success);
+}
 
 @interface GrabImageProcessor ()
 + (nullable NSBitmapImageRep *)_bitmapRepFromXImage:(XImage *)xImage
@@ -167,50 +200,58 @@
 #pragma mark - Public: Window capture
 
 + (NSImage *)captureWindow:(Window)window display:(Display *)display {
+    // Every request below can fail if the window is destroyed or moved while
+    // we work; trap X errors so they abort this capture instead of the app.
+    GrabXErrorTrapBegin(display);
+
+    Window root = DefaultRootWindow(display);
     XWindowAttributes gwa;
-    XGetWindowAttributes(display, window, &gwa);
+    if (!XGetWindowAttributes(display, window, &gwa) ||
+        gwa.map_state != IsViewable || gwa.width <= 0 || gwa.height <= 0) {
+        GrabXErrorTrapEnd(display);
+        NSLog(@"GrabImageProcessor: window 0x%lx is gone, unmapped or empty.", window);
+        return nil;
+    }
 
-    unsigned int w = (unsigned int)gwa.width;
-    unsigned int h = (unsigned int)gwa.height;
-
-    // Guard: zero-size window — nothing to capture.
-    if (w == 0 || h == 0) {
-        NSLog(@"GrabImageProcessor: captureWindow skipped — window has zero size (%u×%u).", w, h);
+    // ── Clip the window to the screen ────────────────────────────────────────
+    //
+    // XGetImage on a window fails with BadMatch when any part of the requested
+    // rectangle lies outside the screen. Translate the window to root
+    // coordinates, intersect it with the screen and read that rectangle from
+    // the root window instead, which is always valid.
+    int absX = 0, absY = 0;
+    Window unusedChild;
+    XWindowAttributes rootAttrs;
+    if (!XTranslateCoordinates(display, window, root, 0, 0, &absX, &absY, &unusedChild) ||
+        !XGetWindowAttributes(display, root, &rootAttrs)) {
+        GrabXErrorTrapEnd(display);
+        NSLog(@"GrabImageProcessor: could not locate window 0x%lx on screen.", window);
+        return nil;
+    }
+    NSRect windowRect  = NSMakeRect(absX, absY, gwa.width, gwa.height);
+    NSRect screenRect  = NSMakeRect(0, 0, rootAttrs.width, rootAttrs.height);
+    NSRect visibleRect = NSIntersectionRect(windowRect, screenRect);
+    if (NSIsEmptyRect(visibleRect)) {
+        GrabXErrorTrapEnd(display);
+        NSLog(@"GrabImageProcessor: window 0x%lx is entirely off-screen.", window);
         return nil;
     }
 
     // ── Raise window to top, capture, restore Z-order ────────────────────────
     //
     // Without an active compositor there is no off-screen backing store to
-    // read: XCompositeNameWindowPixmap returns None and a direct XGetImage
-    // reads whatever pixels are visible on-screen, including the contents of
-    // any overlapping windows.
-    //
-    // The reliable approach is to temporarily raise the target window to the
-    // top of the stacking order so it is fully exposed, capture, then restore
-    // the original Z-order precisely.
-    //
-    // Strategy:
-    //   1. Record the sibling immediately above `window` in the stacking order
-    //      using XQueryTree so we can restack precisely afterward.
-    //   2. XRaiseWindow — brings `window` to the front.
-    //   3. XSync + usleep(50 ms) — lets the server flush exposure events and
-    //      the window repaint the newly exposed area.
-    //   4. XGetImage — reads the now-fully-visible window pixels.
-    //   5. XConfigureWindow CWSibling+Below — inserts `window` back just below
-    //      its former above-sibling, exactly restoring the original Z-order.
-    //
-    // The user will see a brief flash (< 150 ms). This is unavoidable in
-    // bare X11 — the same technique is used by xwd(1) and ImageMagick import(1).
+    // read, so the window is temporarily raised to the top of the stacking
+    // order to expose it fully, captured, and then restacked exactly where it
+    // was. The user sees a brief flash; xwd(1) and import(1) do the same.
 
-    // Step 1: find the sibling immediately above `window` (bottom-to-top order).
+    // Find the sibling immediately above `window` (bottom-to-top order).
     Window aboveSibling = None;
     {
         Window root_ret, parent_ret;
         Window *children  = NULL;
         unsigned int nchildren = 0;
-        if (XQueryTree(display, DefaultRootWindow(display),
-                       &root_ret, &parent_ret, &children, &nchildren) && children) {
+        if (XQueryTree(display, root, &root_ret, &parent_ret, &children, &nchildren) &&
+            children) {
             for (unsigned int i = 0; i < nchildren; i++) {
                 if (children[i] == window && i + 1 < nchildren) {
                     aboveSibling = children[i + 1];
@@ -221,39 +262,28 @@
         }
     }
 
-    // Step 2: raise the window to the top of the stack.
     XRaiseWindow(display, window);
-
-    // Step 3: flush and wait for the server to process exposure events.
     XSync(display, False);
     usleep(50000); // 50 ms — enough for one repaint cycle on any hardware
 
-    // Step 4: capture the fully-exposed window.
-    NSImage *image = nil;
-    {
-        XImage *xImg = XGetImage(display, window, 0, 0, w, h, AllPlanes, ZPixmap);
-        if (xImg) {
-            NSBitmapImageRep *rep = [self _bitmapRepFromXImage:xImg width:w height:h];
-            XDestroyImage(xImg);
-            if (rep) {
-                image = [[NSImage alloc] initWithSize:NSMakeSize(w, h)];
-                [image addRepresentation:rep];
-            }
-        } else {
-            NSLog(@"GrabImageProcessor: XGetImage failed for window 0x%lx.", window);
-        }
-    }
+    NSImage *image = [self captureRect:visibleRect display:display rootWindow:root];
 
-    // Step 5: restore the original Z-order.
     if (aboveSibling != None) {
         XWindowChanges wc;
         memset(&wc, 0, sizeof(wc));
         wc.sibling    = aboveSibling;
         wc.stack_mode = Below;
         XConfigureWindow(display, window, CWSibling | CWStackMode, &wc);
-        XFlush(display);
     }
 
+    int error = GrabXErrorTrapEnd(display);
+    if (error != Success) {
+        // An error mid-capture (e.g. the window closed while raised) means
+        // the pixels may not be the window's; discard them.
+        NSLog(@"GrabImageProcessor: X error %d while capturing window 0x%lx.",
+              error, window);
+        return nil;
+    }
     return image;
 }
 

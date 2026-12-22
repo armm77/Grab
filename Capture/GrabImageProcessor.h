@@ -21,6 +21,21 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /**
+ * X11 error trap.
+ *
+ * Xlib's default error handler terminates the process, so a BadWindow or
+ * BadMatch on a capture connection (window closed or moved off-screen at the
+ * wrong moment) would kill Grab. Between Begin and End, errors on `display`
+ * are recorded instead; errors on other connections (GNUstep's own) are
+ * passed to the previously installed handler.
+ *
+ * GrabXErrorTrapEnd() syncs `display` and returns the first error code seen
+ * since GrabXErrorTrapBegin(), or 0 (Success) if there was none.
+ */
+void GrabXErrorTrapBegin(Display *display);
+int  GrabXErrorTrapEnd(Display *display);
+
+/**
  * GrabImageProcessor
  *
  * Stateless utility class (all methods are class methods).

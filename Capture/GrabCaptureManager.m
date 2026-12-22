@@ -471,7 +471,10 @@ static dispatch_once_t     _sharedInstanceToken = 0;
         }
 
         // Walk up the window tree until we reach a direct child of root.
+        // The clicked window may vanish meanwhile; trap the resulting X error
+        // so it falls back to a full-screen capture instead of killing Grab.
         Window targetWindow = event.xbutton.subwindow;
+        GrabXErrorTrapBegin(display);
         if (targetWindow != None) {
             Window parent = targetWindow;
             Window rootCheck, parentCheck;
@@ -487,6 +490,10 @@ static dispatch_once_t     _sharedInstanceToken = 0;
                 if (parentCheck == root) break;
                 parent = parentCheck;
             }
+        }
+        if (GrabXErrorTrapEnd(display) != Success) {
+            NSLog(@"GrabCaptureManager: clicked window vanished; capturing full screen.");
+            targetWindow = None;
         }
 
         XUngrabPointer(display, CurrentTime);
