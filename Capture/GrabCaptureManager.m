@@ -855,7 +855,7 @@ static void _overlayShowLabel(Display *dpy, Window root, XFontStruct *font,
                                                                repeats:NO];
         return;
     }
-    [_animationController updatePieFrame:_currentCountdownFrame];
+    [_animationController updatePieForTick:_currentCountdownFrame ofTicks:totalFrames];
     _currentCountdownFrame++;
 }
 

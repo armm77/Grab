@@ -64,10 +64,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)showWatchIcon;
 
 /**
- * Advances the pie-piece indicator to the given step.
- * @param frameIndex  Current countdown step (0–9).
+ * Advances the pie indicator for countdown second `tick` (0-based) of
+ * `ticks`. The 10 pie pieces are spread over the whole countdown, so the
+ * pie is full on the last tick whatever the timer duration.
  */
-- (void)updatePieFrame:(NSInteger)frameIndex;
+- (void)updatePieForTick:(NSInteger)tick ofTicks:(NSInteger)ticks;
 
 /// Shows the camera-watch flash overlay, then schedules panel close.
 - (void)showWatchFlashThenClose;

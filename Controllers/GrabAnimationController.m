@@ -16,6 +16,10 @@
 
 static const CGFloat kPanelSize = 64.0;
 
+// PiePieces.tiff: 10 pie pieces of 17×17 px side by side (170×17).
+static const NSInteger kPieFrameCount = 10;
+static const CGFloat   kPiePieceSize  = 17.0;
+
 // Travel animation constants
 static const NSTimeInterval kTravelDuration     = 0.2;    // seconds — linear slide
 static const NSTimeInterval kTravelTickInterval = 0.016;  // ~60 fps
@@ -190,16 +194,19 @@ static CGFloat linearstep(CGFloat t) {
     [self _drawWatchWithPieFrameIndex:-1];
 }
 
-- (void)updatePieFrame:(NSInteger)frameIndex {
-    [self _drawWatchWithPieFrameIndex:frameIndex];
+- (void)updatePieForTick:(NSInteger)tick ofTicks:(NSInteger)ticks {
+    if (ticks <= 0) return;
+    // Spread the pie pieces over the whole countdown: the last tick always
+    // shows the full pie. With 10 ticks, tick n shows piece n.
+    NSInteger frame = (tick + 1) * kPieFrameCount / ticks - 1;
+    frame = MAX(-1, MIN(frame, kPieFrameCount - 1));
+    [self _drawWatchWithPieFrameIndex:frame];
 }
 
 - (void)showWatchFlashThenClose {
-    GrabResourceManager *res = [GrabResourceManager sharedManager];
-    [self _compositeBase:res.backgroundImage
-                 overlay:res.cameraWatchFlashImage
-               piePieces:nil
-             pieFrameIdx:-1];
+    // Already composited on the background tile by GrabResourceManager.
+    NSImage *flash = [GrabResourceManager sharedManager].cameraWatchFlashImage;
+    if (flash) [_iconButton setImage:flash];
 
     // Keep a strong reference to the timer so closePanel can invalidate it
     // if the capture is aborted before the 1 s delay expires.
@@ -211,46 +218,32 @@ static CGFloat linearstep(CGFloat t) {
                                                   repeats:NO];
 }
 
+// Shows the watch icon with pie piece `frameIndex` (0–9) drawn on its dial,
+// or the bare watch when frameIndex is negative.
 - (void)_drawWatchWithPieFrameIndex:(NSInteger)frameIndex {
     GrabResourceManager *res = [GrabResourceManager sharedManager];
-    [self _compositeBase:res.backgroundImage
-                 overlay:res.cameraWatchImage
-               piePieces:(frameIndex >= 0 ? res.piePiecesImage : nil)
-             pieFrameIdx:frameIndex];
-}
+    // Already composited on the background tile by GrabResourceManager.
+    NSImage *watch = res.cameraWatchImage;
+    if (!watch) return;
 
-- (void)_compositeBase:(NSImage *)base
-               overlay:(NSImage *)overlay
-             piePieces:(nullable NSImage *)piePieces
-           pieFrameIdx:(NSInteger)frameIdx {
-
-    // Guard against nil base (resources not loaded). Drawing nil would crash.
-    if (!base) {
-        NSLog(@"GrabAnimationController: backgroundImage is nil — skipping composite.");
+    NSImage *pieces = res.piePiecesImage;
+    if (frameIndex < 0 || frameIndex >= kPieFrameCount || !pieces) {
+        [_iconButton setImage:watch];
         return;
     }
 
     NSImage *composite = [[NSImage alloc]
         initWithSize:NSMakeSize(kPanelSize, kPanelSize)];
     [composite lockFocus];
-    NSRect fullRect = NSMakeRect(0, 0, kPanelSize, kPanelSize);
-    [base drawInRect:fullRect
-            fromRect:NSZeroRect
-           operation:NSCompositeSourceOver
-            fraction:1.0];
-    if (overlay)
-        [overlay drawInRect:fullRect
-                   fromRect:NSZeroRect
-                  operation:NSCompositeSourceOver
-                   fraction:1.0];
-    if (piePieces && frameIdx >= 0 && frameIdx < 10) {
-        NSRect srcRect  = NSMakeRect(frameIdx * 17.0, 0, 17, 17);
-        NSRect destRect = NSMakeRect(41, 40, 17, 17);
-        [piePieces drawInRect:destRect
-                     fromRect:srcRect
-                    operation:NSCompositeSourceOver
-                     fraction:1.0];
-    }
+    [watch drawInRect:NSMakeRect(0, 0, kPanelSize, kPanelSize)
+             fromRect:NSZeroRect
+            operation:NSCompositeSourceOver
+             fraction:1.0];
+    [pieces drawInRect:NSMakeRect(41, 40, kPiePieceSize, kPiePieceSize)
+              fromRect:NSMakeRect(frameIndex * kPiePieceSize, 0,
+                                  kPiePieceSize, kPiePieceSize)
+             operation:NSCompositeSourceOver
+              fraction:1.0];
     [composite unlockFocus];
     [_iconButton setImage:composite];
 }
