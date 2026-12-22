@@ -53,6 +53,16 @@ NS_ASSUME_NONNULL_BEGIN
  */
 - (BOOL)loadResources;
 
+// ── Cursor images ─────────────────────────────────────────────────────────────
+
+/**
+ * Loads the TIFF named `name` (without extension) from CursorTypes.gorm,
+ * where the cursor images shared by the Cursor panel, the capture cursor
+ * and the image window live. Returns nil when name is nil or the image
+ * cannot be loaded. Not cached: each call reads the file.
+ */
+- (nullable NSImage *)cursorImageNamed:(nullable NSString *)name;
+
 @end
 
 NS_ASSUME_NONNULL_END

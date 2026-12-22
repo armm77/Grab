@@ -11,15 +11,10 @@
 */
 
 #import "DraggableImageView.h"
+#import "GrabResourceManager.h"
 
-// The cursor TIFFs live inside CursorTypes.gorm, shared with the Cursor panel.
 static NSCursor *_loadCursor(NSString *name, NSPoint hotspot) {
-    NSString *gormPath = [[NSBundle mainBundle] pathForResource:@"CursorTypes"
-                                                         ofType:@"gorm"];
-    if (!gormPath) return nil;
-    NSString *path = [[gormPath stringByAppendingPathComponent:name]
-                      stringByAppendingPathExtension:@"tiff"];
-    NSImage *img = [[NSImage alloc] initWithContentsOfFile:path];
+    NSImage *img = [[GrabResourceManager sharedManager] cursorImageNamed:name];
     if (!img) return nil;
     return [[NSCursor alloc] initWithImage:img hotSpot:hotspot];
 }

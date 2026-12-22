@@ -132,6 +132,18 @@ static dispatch_once_t      _sharedInstanceToken = 0;
     return YES;
 }
 
+// ── Cursor images ─────────────────────────────────────────────────────────────
+
+- (nullable NSImage *)cursorImageNamed:(nullable NSString *)name {
+    if (!name.length) return nil;
+    NSString *gormPath = [[NSBundle mainBundle] pathForResource:@"CursorTypes"
+                                                         ofType:@"gorm"];
+    if (!gormPath) return nil;
+    NSString *path = [[gormPath stringByAppendingPathComponent:name]
+                      stringByAppendingPathExtension:@"tiff"];
+    return [[NSImage alloc] initWithContentsOfFile:path];
+}
+
 // ── Private helpers ───────────────────────────────────────────────────────────
 
 - (NSImage *)_compositeBase:(NSImage *)background withOverlay:(NSImage *)overlay {

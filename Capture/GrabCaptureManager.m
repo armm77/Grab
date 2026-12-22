@@ -221,10 +221,7 @@ static dispatch_once_t     _sharedInstanceToken = 0;
         return [[GrabCaptureCursor alloc] initWithImage:pointer fallbackShape:XC_hand2];
     }
 
-    NSString *gormPath = [[NSBundle mainBundle] pathForResource:@"CursorTypes" ofType:@"gorm"];
-    NSString *tiffPath = [[gormPath stringByAppendingPathComponent:tiffName]
-                          stringByAppendingPathExtension:@"tiff"];
-    NSImage *image = tiffPath ? [[NSImage alloc] initWithContentsOfFile:tiffPath] : nil;
+    NSImage *image = [[GrabResourceManager sharedManager] cursorImageNamed:tiffName];
     if (!image) NSLog(@"GrabCaptureManager: could not load cursor %@, using XC_left_ptr.", tiffName);
     return [[GrabCaptureCursor alloc] initWithImage:image fallbackShape:XC_left_ptr];
 }

@@ -10,6 +10,7 @@
 #import <stdlib.h>
 #import "GrabSession.h"
 #import "GrabPreferencesManager.h"
+#import "GrabResourceManager.h"
 #import "GrabCaptureManager.h"
 #import "GrabDraw.h"
 #import "GrabImageWindow.h"
@@ -202,23 +203,19 @@
 //
 // The empty cell (tag=GrabCursorTypeCameraPointer=0) is top-left.
 // Selecting it restores the default CameraPointer.tiff from the main bundle.
+// Each cell's image comes from +[GrabPreferencesManager tiffNameForCursorType:].
 
-static const struct { __unsafe_unretained NSString * _Nullable tiff; GrabCursorType type; }
-kCursorLayout[2][5] = {
-    {
-        { nil,              GrabCursorTypeCameraPointer  },  // empty = default
-        { @"ArrowCursor",   GrabCursorTypeArrowCursor    },
-        { @"IbeamCursor",   GrabCursorTypeIbeamCursor    },
-        { @"WaitCursor",    GrabCursorTypeWaitCursor     },
-        { @"HelpCursor",    GrabCursorTypeHelpCursor     },
-    },
-    {
-        { @"copyCursor",    GrabCursorTypeCopyCursor     },
-        { @"linkCursor",    GrabCursorTypeLinkCursor     },
-        { @"genericCursor", GrabCursorTypeGenericCursor  },
-        { @"PlaceCursor",   GrabCursorTypePlaceCursor    },
-        { @"PointerCursor", GrabCursorTypePointerCursor  },
-    },
+static const GrabCursorType kCursorLayout[2][5] = {
+    { GrabCursorTypeCameraPointer,  // empty = default
+      GrabCursorTypeArrowCursor,
+      GrabCursorTypeIbeamCursor,
+      GrabCursorTypeWaitCursor,
+      GrabCursorTypeHelpCursor },
+    { GrabCursorTypeCopyCursor,
+      GrabCursorTypeLinkCursor,
+      GrabCursorTypeGenericCursor,
+      GrabCursorTypePlaceCursor,
+      GrabCursorTypePointerCursor },
 };
 
 /// Builds the Choose Cursor panel entirely in code.
@@ -242,10 +239,6 @@ kCursorLayout[2][5] = {
     [panel setTitle:NSLocalizedString(@"Choose Cursor", @"Panel title")];
     [panel setFloatingPanel:YES];
     [panel setBecomesKeyOnlyIfNeeded:YES];
-
-    // ── Gorm bundle path for TIFF images ─────────────────────────────────────
-    NSString *gormPath = [[NSBundle mainBundle] pathForResource:@"CursorTypes"
-                                                         ofType:@"gorm"];
 
     // ── Prototype cell — flat, no bezel, border visible only when selected ───
     NSButtonCell *proto = [[NSButtonCell alloc] init];
@@ -275,8 +268,7 @@ kCursorLayout[2][5] = {
     for (NSInteger r = 0; r < rows; r++) {
         for (NSInteger c = 0; c < cols; c++) {
             NSButtonCell *cell  = [matrix cellAtRow:r column:c];
-            NSString     *tiff  = kCursorLayout[r][c].tiff;
-            GrabCursorType type = kCursorLayout[r][c].type;
+            GrabCursorType type = kCursorLayout[r][c];
 
             [cell setTag:(NSInteger)type];
             [cell setButtonType:NSPushOnPushOffButton];
@@ -288,16 +280,13 @@ kCursorLayout[2][5] = {
             [cell setHighlightsBy:NSContentsCellMask | NSChangeBackgroundCellMask];
             [cell setFocusRingType:NSFocusRingTypeNone];
 
-            if (tiff && gormPath) {
-                NSString *path = [[gormPath stringByAppendingPathComponent:tiff]
-                                  stringByAppendingPathExtension:@"tiff"];
-                NSImage *img = [[NSImage alloc] initWithContentsOfFile:path];
-                if (img) {
-                    [cell setImage:img];
-                    [cell setAlternateImage:img];
-                }
+            // CameraPointer has no TIFF name: it stays an empty button.
+            NSImage *img = [[GrabResourceManager sharedManager]
+                cursorImageNamed:[GrabPreferencesManager tiffNameForCursorType:type]];
+            if (img) {
+                [cell setImage:img];
+                [cell setAlternateImage:img];
             }
-            // nil tiff = empty button (default CameraPointer) — no image set.
         }
     }
 
