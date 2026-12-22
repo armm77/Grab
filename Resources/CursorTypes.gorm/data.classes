@@ -39,7 +39,6 @@
 	    widthField,
 	    heightField,
 	    depthField,
-	    sizeField,
 	    alphaCheckbox,
 	    cursorPanel
 	);

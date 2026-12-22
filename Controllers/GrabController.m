@@ -415,25 +415,29 @@ kCursorLayout[2][5] = {
         [_widthField    setStringValue:@"0000"];
         [_heightField   setStringValue:@"0000"];
         [_depthField    setStringValue:@"0000"];
-        [_sizeField     setStringValue:@"0"];
         [_alphaCheckbox setState:NSControlStateValueOff];
         return;
     }
-    NSBitmapImageRep *bm = [[image representations] firstObject];
-    if (!bm) {
-        NSLog(@"GrabController: captured image has no bitmap representation.");
+    // Read everything from the image's representation: no encoding needed.
+    // Prefer the bitmap (captures always have one) for bits per pixel.
+    NSImageRep *rep = [[image representations] firstObject];
+    for (NSImageRep *r in [image representations]) {
+        if ([r isKindOfClass:[NSBitmapImageRep class]]) { rep = r; break; }
+    }
+    if (!rep) {
+        NSLog(@"GrabController: captured image has no representation.");
         return;
     }
+    NSInteger depth = [rep isKindOfClass:[NSBitmapImageRep class]]
+                    ? [(NSBitmapImageRep *)rep bitsPerPixel]
+                    : rep.bitsPerSample;
     [_widthField  setStringValue:
-        [NSString stringWithFormat:@"%04ld", (long)bm.pixelsWide]];
+        [NSString stringWithFormat:@"%04ld", (long)rep.pixelsWide]];
     [_heightField setStringValue:
-        [NSString stringWithFormat:@"%04ld", (long)bm.pixelsHigh]];
+        [NSString stringWithFormat:@"%04ld", (long)rep.pixelsHigh]];
     [_depthField  setStringValue:
-        [NSString stringWithFormat:@"%04ld", (long)bm.bitsPerPixel]];
-    [_sizeField   setStringValue:
-        [NSString stringWithFormat:@"%lu",
-         (unsigned long)[[image TIFFRepresentation] length]]];
-    [_alphaCheckbox setState:bm.hasAlpha
+        [NSString stringWithFormat:@"%04ld", (long)depth]];
+    [_alphaCheckbox setState:rep.hasAlpha
                             ? NSControlStateValueOn
                             : NSControlStateValueOff];
 }

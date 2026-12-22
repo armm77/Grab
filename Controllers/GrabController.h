@@ -25,7 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
  *
  * Public outlets (connected in Grab.gorm):
  *   - audioMenuItem   → "Turn Sound On/Off" menu item
- *   - widthField, heightField, depthField, sizeField, alphaCheckbox
+ *   - widthField, heightField, depthField, alphaCheckbox
  *     → fields in InspectorPanel.gorm (must be public for the NIB loader)
  */
 @interface GrabController : NSObject
@@ -37,7 +37,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, weak) IBOutlet NSTextField *widthField;
 @property (nonatomic, weak) IBOutlet NSTextField *heightField;
 @property (nonatomic, weak) IBOutlet NSTextField *depthField;
-@property (nonatomic, weak) IBOutlet NSTextField *sizeField;
 @property (nonatomic, weak) IBOutlet NSButton    *alphaCheckbox;
 
 // ── NSApplicationDelegate lifecycle ───────────────────────────────────────────
