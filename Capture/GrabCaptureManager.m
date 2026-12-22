@@ -896,12 +896,12 @@ static void _overlayShowLabel(Display *dpy, Window root, XFontStruct *font,
         _countdownTimer = nil;
         _countdownRunning = NO;
 
-        // Play sounds on a background thread — both calls block for the sound
-        // duration. Calling them on the main thread (from NSTimer) would
-        // freeze the UI for up to ~2 seconds.
+        // Play TimerDone on a background thread — playSound: blocks for the
+        // sound duration and would freeze the UI if called from this timer.
+        // OpenShutter is played by _doFullScreenCaptureThread at the moment
+        // of capture, not here.
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             [[GrabAudioManager sharedManager] playSound:GrabSoundTimerDone];
-            [[GrabAudioManager sharedManager] playSound:GrabSoundOpenShutter];
         });
 
         [_animationController showWatchFlashThenClose];
