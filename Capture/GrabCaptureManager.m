@@ -258,28 +258,33 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 
 #pragma mark - Full-screen capture
 
-- (void)captureWindowFromMenuOrigin:(NSPoint)menuOrigin {
-    if (![self _verifyCoreResourcesForCapture:@"window"]) return;
-    GrabResourceManager *res = [GrabResourceManager sharedManager];
+// Shows the icon panel with `image`, travelling from menuOrigin to its corner
+// position; `action` runs when the user clicks it. NSZeroPoint means there was
+// no menu click origin, so the panel starts at its corner position instead.
+- (void)_showPanelWithImage:(NSImage *)image
+                     action:(SEL)action
+             fromMenuOrigin:(NSPoint)menuOrigin {
     NSPoint origin = NSEqualPoints(menuOrigin, NSZeroPoint)
                      ? [_animationController _finalPanelOrigin]
                      : menuOrigin;
-    [_animationController createPanelWithImage:res.cameraNormalImage
+    [_animationController createPanelWithImage:image
                                         target:self
-                                        action:@selector(_activateWindowCursor)
+                                        action:action
                                    originPoint:origin];
+}
+
+- (void)captureWindowFromMenuOrigin:(NSPoint)menuOrigin {
+    if (![self _verifyCoreResourcesForCapture:@"window"]) return;
+    [self _showPanelWithImage:[GrabResourceManager sharedManager].cameraNormalImage
+                       action:@selector(_activateWindowCursor)
+               fromMenuOrigin:menuOrigin];
 }
 
 - (void)captureFullScreenFromMenuOrigin:(NSPoint)menuOrigin {
     if (![self _verifyCoreResourcesForCapture:@"full-screen"]) return;
-    GrabResourceManager *res = [GrabResourceManager sharedManager];
-    NSPoint origin = NSEqualPoints(menuOrigin, NSZeroPoint)
-                     ? [_animationController _finalPanelOrigin]
-                     : menuOrigin;
-    [_animationController createPanelWithImage:res.cameraNormalImage
-                                        target:self
-                                        action:@selector(_activateFullScreenCursor)
-                                   originPoint:origin];
+    [self _showPanelWithImage:[GrabResourceManager sharedManager].cameraNormalImage
+                       action:@selector(_activateFullScreenCursor)
+               fromMenuOrigin:menuOrigin];
 }
 
 // Button actions of the icon panel for Screen and Window capture.
@@ -811,21 +816,9 @@ static void _overlayShowLabel(Display *dpy, Window root, XFontStruct *font,
     _countdownRunning = NO;
     _currentCountdownFrame = 0;
 
-    // NSZeroPoint means the call came from services (no menu click origin).
-    // In that case skip the fly-in animation and show the panel at its
-    // final corner position directly.
-    BOOL animated = !NSEqualPoints(menuOrigin, NSZeroPoint);
-    if (animated) {
-        [_animationController createPanelWithImage:res.cameraWatchImage
-                                            target:self
-                                            action:@selector(_userStartedCountdown)
-                                       originPoint:menuOrigin];
-    } else {
-        [_animationController createPanelWithImage:res.cameraWatchImage
-                                            target:self
-                                            action:@selector(_userStartedCountdown)
-                                       originPoint:[_animationController _finalPanelOrigin]];
-    }
+    [self _showPanelWithImage:res.cameraWatchImage
+                       action:@selector(_userStartedCountdown)
+               fromMenuOrigin:menuOrigin];
     [_animationController showWatchIcon];
 }
 
