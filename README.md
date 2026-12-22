@@ -173,23 +173,24 @@ User clicks the icon panel button
         │
         ▼
 GrabCaptureManager -_activateFullScreenCursor  [main thread]
+        │  -_startClickCaptureOfWholeScreen:YES
         │  starts motion-driven eye animation
-        │  detaches _fullScreenCaptureThread
+        │  builds the capture cursor · detaches the capture thread
         ▼
-GrabCaptureManager -_fullScreenCaptureThread  [NSThread]
+GrabCaptureManager -_clickCaptureThreadWithCursor:wholeScreen:  [NSThread]
+        │  (shared with Window capture, which resolves the clicked window)
         │  @autoreleasepool
         │  XOpenDisplay → XGrabPointer → wait ButtonPress
         │  XUngrabPointer · XFreeCursor
-        │  shows CameraEyeFlash · sleeps 0.8s · closes panel
+        │  shows CameraEyeFlash · plays OpenShutter · sleeps 0.8s
+        │  closes panel
         │  XGetWindowAttributes → XGetImage
         │  GrabImageProcessor +captureRect:display:rootWindow: → NSImage
         │  XCloseDisplay
-        │  plays OpenShutter sound (blocks until complete)
-        │  dispatch_async(main_queue, ^{
+        │  performSelectorOnMainThread: -_presentCapturedImage:
         │      GrabSession -setCapturedImage:
         │      GrabDraw +showImage:           ← main thread only
         │      plays CloseShutter (async, non-blocking)
-        │  })
         ▼
 Result window (GrabImageWindow) appears with the captured image
 ```
