@@ -15,21 +15,16 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Posted on the main thread whenever the captured image changes (including
-/// being set to nil). The notification object is the GrabSession instance.
-extern NSString * const GrabSessionDidUpdateImageNotification;
-
 /**
  * GrabSession
  *
  * Singleton model object that owns the currently-captured image.
  *
  * Writing policy: only GrabCaptureManager should call -setCapturedImage:.
- * All other consumers should treat this as read-only and observe
- * GrabSessionDidUpdateImageNotification for changes.
+ * All other consumers should treat this as read-only.
  *
  * Thread-safety: -setCapturedImage: may be called from a background thread;
- * the notification is always dispatched to the main thread.
+ * the image is always stored on the main thread.
  */
 @interface GrabSession : NSObject
 
@@ -40,13 +35,10 @@ extern NSString * const GrabSessionDidUpdateImageNotification;
 @property (nonatomic, strong, readonly, nullable) NSImage *capturedImage;
 
 /**
- * Sets the captured image and posts GrabSessionDidUpdateImageNotification.
+ * Sets the captured image (on the main thread).
  * Pass nil to clear the session.
  */
 - (void)setCapturedImage:(nullable NSImage *)image;
-
-/// Returns YES if a captured image is currently held.
-- (BOOL)hasImage;
 
 @end
 

@@ -81,8 +81,7 @@ Grab/
 │   │                            cursor type.
 │   ├── GrabAudioManager         Sound playback (singleton).
 │   ├── GrabSession              Current capture state (singleton).
-│   │                            Holds captured NSImage; posts
-│   │                            GrabSessionDidUpdateImageNotification.
+│   │                            Holds the last captured NSImage.
 │   └── GrabResourceManager      .tiff asset loader + compositor (singleton).
 │
 ├── Capture/

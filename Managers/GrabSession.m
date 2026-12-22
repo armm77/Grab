@@ -12,8 +12,6 @@
 
 #import "GrabSession.h"
 
-NSString * const GrabSessionDidUpdateImageNotification = @"GrabSessionDidUpdateImageNotification";
-
 static GrabSession     *_sharedInstance      = nil;
 static dispatch_once_t  _sharedInstanceToken = 0;
 
@@ -47,14 +45,6 @@ static dispatch_once_t  _sharedInstanceToken = 0;
         return;
     }
     _capturedImage = image;
-    [[NSNotificationCenter defaultCenter]
-        postNotificationName:GrabSessionDidUpdateImageNotification
-                      object:self
-                    userInfo:nil];
-}
-
-- (BOOL)hasImage {
-    return _capturedImage != nil;
 }
 
 @end
