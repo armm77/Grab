@@ -22,6 +22,7 @@
 
 #import <X11/Xlib.h>
 #import <X11/Xutil.h>
+#import <X11/extensions/shape.h>
 #import <X11/cursorfont.h>
 #import <X11/Xcursor/Xcursor.h>
 #include <unistd.h>
@@ -514,12 +515,12 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 }
 
 // Lets the user drag a rectangle and captures it. Returns nil when the
-// selection is cancelled (key press) or empty.
+// selection is empty (a click without dragging).
 - (nullable NSImage *)_captureSectionOnDisplay:(Display *)display {
     Window root = DefaultRootWindow(display);
     NSRect selectedRect = [self _runRubberBandSelectionOnDisplay:display root:root];
     if (selectedRect.size.width <= 0 || selectedRect.size.height <= 0) {
-        NSLog(@"GrabCaptureManager: section capture cancelled.");
+        NSLog(@"GrabCaptureManager: empty selection, nothing captured.");
         return nil;
     }
     return [GrabImageProcessor captureRect:selectedRect display:display rootWindow:root];
@@ -609,154 +610,160 @@ static char _selectCursorBits[] = {
     0x01, 0x00   // row 15
 };
 
-static void _drawCoordLabel(Display *dpy, Window root,
-                             GC gcText, GC gcShadow,
-                             XFontStruct *font,
-                             int mx, int my, const char *label,
-                             int *out_x, int *out_y,
-                             int *out_w, int *out_h)
+// The rubber band and the coordinate label are small override-redirect
+// windows, not drawings on the root window. The X server keeps whatever is
+// under them intact and up to date (windows that redraw constantly, such as
+// TimeMon, stay correct), and there is nothing to erase afterwards. The frame
+// sits just outside the selected area, so it never ends up in the capture.
+
+typedef struct {
+    Window edges[4];       // top, bottom, left, right
+    Window label;
+    GC     gcPixmap;       // for the label image (screen depth)
+    GC     gcMask;         // for the label shape (depth 1)
+    BOOL   shaped;         // SHAPE extension available
+    int    labelX, labelY, labelW, labelH;
+    BOOL   labelMapped;
+} GrabSelectionOverlay;
+
+static Window _overlayWindow(Display *dpy, Window root, unsigned long pixel)
 {
-    int len     = (int)strlen(label);
-    int textW   = font ? XTextWidth(font, label, len) : (int)len * 8;
-    int ascent  = font ? font->ascent  : 10;
-    int descent = font ? font->descent :  3;
-    int tx = mx - textW - 4;
-    int ty = my + ascent + 2;
-    XDrawString(dpy, root, gcShadow, tx + 1, ty + 1, label, len);
-    XDrawString(dpy, root, gcText,   tx,     ty,     label, len);
-    if (out_x) *out_x = tx - 1;
-    if (out_y) *out_y = my;
-    if (out_w) *out_w = textW + 6;
-    if (out_h) *out_h = ascent + descent + 4;
+    XSetWindowAttributes a;
+    memset(&a, 0, sizeof(a));
+    a.override_redirect = True;
+    a.background_pixel  = pixel;
+    a.save_under        = True;
+    return XCreateWindow(dpy, root, 0, 0, 1, 1, 0, CopyFromParent,
+                         InputOutput, CopyFromParent,
+                         CWOverrideRedirect | CWBackPixel | CWSaveUnder, &a);
 }
 
-static void _restoreRegion(Display *dpy, Window root, GC gcCopy,
-                            XImage *bg, int x, int y, int w, int h,
-                            int sw, int sh)
+static void _overlayCreate(Display *dpy, Window root, GrabSelectionOverlay *o)
 {
-    if (x < 0) { w += x; x = 0; }
-    if (y < 0) { h += y; y = 0; }
-    if (x + w > sw) w = sw - x;
-    if (y + h > sh) h = sh - y;
-    if (w <= 0 || h <= 0) return;
-    XPutImage(dpy, root, gcCopy, bg, x, y, x, y,
-              (unsigned)w, (unsigned)h);
+    int screen = DefaultScreen(dpy);
+    memset(o, 0, sizeof(*o));
+    for (int i = 0; i < 4; i++)
+        o->edges[i] = _overlayWindow(dpy, root, BlackPixel(dpy, screen));
+    o->label = _overlayWindow(dpy, root, WhitePixel(dpy, screen));
+
+    int eventBase, errorBase;
+    o->shaped = XShapeQueryExtension(dpy, &eventBase, &errorBase);
+
+    o->gcPixmap = XCreateGC(dpy, root, 0, NULL);
+    Pixmap one = XCreatePixmap(dpy, root, 1, 1, 1);
+    o->gcMask = XCreateGC(dpy, one, 0, NULL);
+    XFreePixmap(dpy, one);
+}
+
+static void _overlayDestroy(Display *dpy, GrabSelectionOverlay *o)
+{
+    for (int i = 0; i < 4; i++) XDestroyWindow(dpy, o->edges[i]);
+    XDestroyWindow(dpy, o->label);
+    XFreeGC(dpy, o->gcPixmap);
+    XFreeGC(dpy, o->gcMask);
+}
+
+// Shows a 1-pixel frame around (x, y, w, h), outside it.
+static void _overlayShowFrame(Display *dpy, GrabSelectionOverlay *o,
+                              int x, int y, int w, int h)
+{
+    if (w <= 0 || h <= 0) {
+        for (int i = 0; i < 4; i++) XUnmapWindow(dpy, o->edges[i]);
+        return;
+    }
+    XMoveResizeWindow(dpy, o->edges[0], x - 1, y - 1, (unsigned)w + 2, 1);
+    XMoveResizeWindow(dpy, o->edges[1], x - 1, y + h, (unsigned)w + 2, 1);
+    XMoveResizeWindow(dpy, o->edges[2], x - 1, y,     1, (unsigned)h);
+    XMoveResizeWindow(dpy, o->edges[3], x + w, y,     1, (unsigned)h);
+    for (int i = 0; i < 4; i++) XMapRaised(dpy, o->edges[i]);
+}
+
+// Shows `text` to the lower left of (mx, my): black text with a white
+// shadow, the window shaped to the glyphs so nothing else is covered.
+static void _overlayShowLabel(Display *dpy, Window root, XFontStruct *font,
+                              GrabSelectionOverlay *o, int mx, int my,
+                              const char *text)
+{
+    if (!font) return;
+    int screen = DefaultScreen(dpy);
+    int len    = (int)strlen(text);
+    int textW  = XTextWidth(font, text, len);
+    int ascent = font->ascent;
+    int w = textW + 1, h = ascent + font->descent + 1;  // +1 for the shadow
+
+    Pixmap image = XCreatePixmap(dpy, root, (unsigned)w, (unsigned)h,
+                                 (unsigned)DefaultDepth(dpy, screen));
+    XSetFont(dpy, o->gcPixmap, font->fid);
+    XSetForeground(dpy, o->gcPixmap, WhitePixel(dpy, screen));
+    XFillRectangle(dpy, image, o->gcPixmap, 0, 0, (unsigned)w, (unsigned)h);
+    XSetForeground(dpy, o->gcPixmap, BlackPixel(dpy, screen));
+    XDrawString(dpy, image, o->gcPixmap, 0, ascent, text, len);
+
+    if (o->shaped) {
+        Pixmap mask = XCreatePixmap(dpy, root, (unsigned)w, (unsigned)h, 1);
+        XSetFont(dpy, o->gcMask, font->fid);
+        XSetForeground(dpy, o->gcMask, 0);
+        XFillRectangle(dpy, mask, o->gcMask, 0, 0, (unsigned)w, (unsigned)h);
+        XSetForeground(dpy, o->gcMask, 1);
+        XDrawString(dpy, mask, o->gcMask, 0, ascent, text, len);
+        XDrawString(dpy, mask, o->gcMask, 1, ascent + 1, text, len);
+        XShapeCombineMask(dpy, o->label, ShapeBounding, 0, 0, mask, ShapeSet);
+        XFreePixmap(dpy, mask);
+    }
+
+    o->labelX = mx - textW - 4;
+    o->labelY = my + 2;
+    o->labelW = w;
+    o->labelH = h;
+    XSetWindowBackgroundPixmap(dpy, o->label, image);
+    XFreePixmap(dpy, image);   // the window keeps its own reference
+    XMoveResizeWindow(dpy, o->label, o->labelX, o->labelY,
+                      (unsigned)w, (unsigned)h);
+    XClearWindow(dpy, o->label);
+    XMapRaised(dpy, o->label);
+    o->labelMapped = YES;
 }
 
 - (NSRect)_runRubberBandSelectionOnDisplay:(Display *)display root:(Window)root {
-    int screen = DefaultScreen(display);
-    int sw     = DisplayWidth(display,  screen);
-    int sh     = DisplayHeight(display, screen);
-
-    // Wait for the GNUstep menu to fully close before capturing background.
+    // Let the GNUstep menu close before the selection starts.
     usleep(150000);
     XSync(display, False);
 
-    XImage *bg = XGetImage(display, root, 0, 0,
-                           (unsigned)sw, (unsigned)sh, AllPlanes, ZPixmap);
-    if (!bg) {
-        NSLog(@"GrabCaptureManager: XGetImage failed for selection background.");
-        return NSZeroRect;
-    }
-
     Pixmap srcPm  = XCreateBitmapFromData(display, root, _selectCursorBits, 16, 16);
     Pixmap maskPm = XCreateBitmapFromData(display, root, _selectCursorBits, 16, 16);
-    XColor black = {0}, white = {0};
-    black.red = black.green = black.blue = 0;
-    white.red = white.green = white.blue = 65535;
+    XColor black = {0};
     Cursor selectCursor = XCreatePixmapCursor(display, srcPm, maskPm,
                                                &black, &black, 0, 0);
     XFreePixmap(display, srcPm);
     XFreePixmap(display, maskPm);
 
-    unsigned long blackPx = XBlackPixel(display, screen);
-    unsigned long whitePx = XWhitePixel(display, screen);
-
-    XGCValues gcv;
-    memset(&gcv, 0, sizeof(gcv));
-
-    gcv.foreground     = blackPx;
-    gcv.background     = whitePx;
-    gcv.subwindow_mode = IncludeInferiors;
-    GC gcCopy = XCreateGC(display, root,
-                          GCForeground | GCBackground | GCSubwindowMode, &gcv);
-
-    gcv.foreground     = blackPx;
-    gcv.background     = whitePx;
-    gcv.function       = GXcopy;
-    gcv.plane_mask     = AllPlanes;
-    gcv.subwindow_mode = IncludeInferiors;
-    GC gcDraw = XCreateGC(display, root,
-                          GCFunction | GCForeground | GCBackground |
-                          GCPlaneMask | GCSubwindowMode, &gcv);
-    XSetLineAttributes(display, gcDraw, 1, LineSolid, CapButt, JoinMiter);
-
-    gcv.foreground = blackPx;
-    gcv.background = whitePx;
-    gcv.function   = GXcopy;
-    gcv.plane_mask = AllPlanes;
-    GC gcText = XCreateGC(display, root,
-                          GCForeground | GCBackground | GCFunction |
-                          GCPlaneMask | GCSubwindowMode, &gcv);
-
-    gcv.foreground = whitePx;
-    gcv.background = blackPx;
-    GC gcShadow = XCreateGC(display, root,
-                             GCForeground | GCBackground | GCFunction |
-                             GCPlaneMask | GCSubwindowMode, &gcv);
-
     XFontStruct *font = XLoadQueryFont(display, "fixed");
     if (!font) font = XLoadQueryFont(display, "*");
-    if (font) {
-        XSetFont(display, gcText,   font->fid);
-        XSetFont(display, gcShadow, font->fid);
-    }
 
     int grabmask = ButtonMotionMask | ButtonPressMask | ButtonReleaseMask
                  | PointerMotionMask;
 
-    // Section capture uses XGrabKeyboard — no timeout loop needed because the
-    // user can always press a key to abort. XGrabPointer failure is still
-    // checked to avoid blocking on XNextEvent with no active grab.
+    // XGrabPointer failure is checked to avoid blocking on XNextEvent with no
+    // active grab.
     int grabResult = XGrabPointer(display, root, False, grabmask,
                                   GrabModeAsync, GrabModeAsync,
                                   root, selectCursor, CurrentTime);
     if (grabResult != GrabSuccess) {
         NSLog(@"GrabCaptureManager: XGrabPointer failed (%d) for selection.", grabResult);
-        XDestroyImage(bg);
-        XFreeGC(display, gcCopy);
-        XFreeGC(display, gcDraw);
-        XFreeGC(display, gcText);
-        XFreeGC(display, gcShadow);
         if (font) XFreeFont(display, font);
         XFreeCursor(display, selectCursor);
         return NSZeroRect;
     }
 
-    // The keyboard grab is what lets Escape (any key) cancel the selection.
-    // It fails with AlreadyGrabbed while the window manager or a menu still
-    // holds the keyboard right after the click that started the capture, so
-    // retry briefly. If it still fails, carry on: the right mouse button
-    // also cancels, so the user is never stuck in the selection loop.
-    int keyboardResult = GrabNotViewable;
-    for (int attempt = 0; attempt < 10; attempt++) {
-        keyboardResult = XGrabKeyboard(display, root, False,
-                                       GrabModeAsync, GrabModeAsync, CurrentTime);
-        if (keyboardResult == GrabSuccess) break;
-        usleep(20000);
-    }
-    BOOL keyboardGrabbed = (keyboardResult == GrabSuccess);
-    if (!keyboardGrabbed) {
-        NSLog(@"GrabCaptureManager: XGrabKeyboard failed (%d); "
-              @"use the right mouse button to cancel the selection.", keyboardResult);
-    }
+    // As in the original OpenStep Grab, the selection cannot be cancelled:
+    // pressing a button starts it and releasing the button captures it.
+    GrabSelectionOverlay overlay;
+    _overlayCreate(display, root, &overlay);
 
     int rx = 0, ry = 0;
     int rect_x = 0, rect_y = 0, rect_w = 0, rect_h = 0;
     int btnPressed = 0, done = 0;
-    int prev_mx = -1;
-    int labelX = 0, labelY = 0, labelW = 0, labelH = 0;
-    char label[32];
+    char text[32];
 
     XEvent ev;
     while (!done) {
@@ -774,61 +781,31 @@ static void _restoreRegion(Display *dpy, Window root, GC gcCopy,
         switch (ev.type) {
 
             case ButtonPress:
-                if (ev.xbutton.button == Button3) {
-                    NSLog(@"GrabCaptureManager: right button pressed, aborting selection.");
-                    done = 2;
-                    break;
-                }
                 if (btnPressed) break; // another button while dragging
-                if (prev_mx >= 0 && labelW > 0) {
-                    _restoreRegion(display, root, gcCopy, bg,
-                                   labelX, labelY, labelW, labelH, sw, sh);
-                    XFlush(display);
-                }
                 btnPressed = 1;
-                rx = ev.xbutton.x;
-                ry = ev.xbutton.y;
+                rx = ev.xbutton.x_root;
+                ry = ev.xbutton.y_root;
                 rect_x = rx; rect_y = ry;
                 rect_w = 0;  rect_h = 0;
-                prev_mx = rx;
                 XChangeActivePointerGrab(display, grabmask, None, CurrentTime);
                 break;
 
             case MotionNotify: {
-                int mx = ev.xmotion.x;
-                int my = ev.xmotion.y;
-
-                if (prev_mx >= 0 && labelW > 0) {
-                    _restoreRegion(display, root, gcCopy, bg,
-                                   labelX, labelY, labelW, labelH, sw, sh);
-                }
+                int mx = ev.xmotion.x_root;
+                int my = ev.xmotion.y_root;
 
                 if (btnPressed) {
-                    if (rect_w > 0 && rect_h > 0)
-                        _restoreRegion(display, root, gcCopy, bg,
-                                       rect_x - 2, rect_y - 2,
-                                       rect_w + 4, rect_h + 4, sw, sh);
-
                     rect_x = (rx < mx) ? rx : mx;
                     rect_y = (ry < my) ? ry : my;
                     rect_w = abs(mx - rx);
                     rect_h = abs(my - ry);
-
-                    if (rect_w > 0 && rect_h > 0)
-                        XDrawRectangle(display, root, gcDraw,
-                                       rect_x, rect_y,
-                                       (unsigned)rect_w, (unsigned)rect_h);
-
-                    snprintf(label, sizeof(label), "%d, %d", rect_w, rect_h);
+                    _overlayShowFrame(display, &overlay, rect_x, rect_y, rect_w, rect_h);
+                    snprintf(text, sizeof(text), "%d, %d", rect_w, rect_h);
                 } else {
-                    snprintf(label, sizeof(label), "%d, %d", mx, my);
+                    snprintf(text, sizeof(text), "%d, %d", mx, my);
                 }
-
-                _drawCoordLabel(display, root, gcText, gcShadow, font,
-                                mx, my, label,
-                                &labelX, &labelY, &labelW, &labelH);
+                _overlayShowLabel(display, root, font, &overlay, mx, my, text);
                 XFlush(display);
-                prev_mx = mx;
                 break;
             }
 
@@ -836,39 +813,26 @@ static void _restoreRegion(Display *dpy, Window root, GC gcCopy,
                 if (btnPressed) done = 1;
                 break;
 
-            case KeyPress:
-                NSLog(@"GrabCaptureManager: key pressed, aborting selection.");
-                done = 2;
-                break;
-
             default:
                 break;
         }
     }
 
-    if (prev_mx >= 0 && labelW > 0) {
-        _restoreRegion(display, root, gcCopy, bg,
-                       labelX, labelY, labelW, labelH, sw, sh);
-    }
-    if (rect_w > 0 && rect_h > 0) {
-        _restoreRegion(display, root, gcCopy, bg,
-                       rect_x - 2, rect_y - 2,
-                       rect_w + 4, rect_h + 4, sw, sh);
-    }
-    XFlush(display);
-
+    // The label can lie inside the selection (dragging up or left). Once it
+    // is gone, give the windows under it a moment to repaint before capture.
+    BOOL labelInside = overlay.labelMapped &&
+        NSIntersectsRect(NSMakeRect(overlay.labelX, overlay.labelY,
+                                    overlay.labelW, overlay.labelH),
+                         NSMakeRect(rect_x, rect_y, rect_w, rect_h));
+    _overlayDestroy(display, &overlay);
     XUngrabPointer(display,  CurrentTime);
-    if (keyboardGrabbed) XUngrabKeyboard(display, CurrentTime);
+    XSync(display, False);
+    if (labelInside) usleep(100000);
 
-    XDestroyImage(bg);
-    XFreeGC(display, gcCopy);
-    XFreeGC(display, gcDraw);
-    XFreeGC(display, gcText);
-    XFreeGC(display, gcShadow);
     if (font) XFreeFont(display, font);
     XFreeCursor(display, selectCursor);
 
-    if (done == 2 || rect_w <= 0 || rect_h <= 0) return NSZeroRect;
+    if (rect_w <= 0 || rect_h <= 0) return NSZeroRect;
     return NSMakeRect(rect_x, rect_y, rect_w, rect_h);
 }
 

@@ -64,10 +64,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 /**
  * Capture variants for the Services menu. They run on the calling thread and
- * return only when the capture is done (or cancelled), because the requesting
+ * return only when the capture is done, because the requesting
  * application reads the pasteboard as soon as the service method returns.
- * No panel animation, result window or sounds. Return nil on failure, on
- * cancellation or (window capture) if no click arrives within 30 seconds.
+ * No panel animation, result window or sounds. Return nil on failure, on an
+ * empty selection or (window capture) if no click arrives within 30 seconds.
  */
 - (nullable NSImage *)captureFullScreenNow;
 - (nullable NSImage *)captureScreenSectionNow;
