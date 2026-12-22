@@ -44,6 +44,82 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 @property (nonatomic, assign) BOOL       countdownRunning;
 @end
 
+#pragma mark - Capture cursor
+
+// Pixels of the capture cursor, converted on the main thread so the capture
+// threads never touch AppKit (NSImage/NSBitmapImageRep are not thread-safe in
+// GNUstep). Immutable once created; safe to hand to a background thread.
+@interface GrabCaptureCursor : NSObject
+@property (nonatomic, readonly, nullable) NSData *pixels; // ARGB XcursorPixels
+@property (nonatomic, readonly) unsigned int width;
+@property (nonatomic, readonly) unsigned int height;
+@property (nonatomic, readonly) unsigned int fallbackShape; // XC_* font cursor
+@end
+
+@implementation GrabCaptureCursor
+
+- (instancetype)initWithImage:(nullable NSImage *)image
+                fallbackShape:(unsigned int)fallbackShape {
+    self = [super init];
+    if (!self) return nil;
+    _fallbackShape = fallbackShape;
+
+    NSBitmapImageRep *rep = nil;
+    for (NSImageRep *r in [image representations]) {
+        if ([r isKindOfClass:[NSBitmapImageRep class]]) {
+            rep = (NSBitmapImageRep *)r;
+            break;
+        }
+    }
+    if (!rep && image) {
+        NSData *tiff = [image TIFFRepresentation];
+        if (tiff) rep = [NSBitmapImageRep imageRepWithData:tiff];
+    }
+    unsigned int w = (unsigned int)[rep pixelsWide];
+    unsigned int h = (unsigned int)[rep pixelsHigh];
+    if (!rep || w == 0 || h == 0) return self; // pixels stay nil → fallback
+
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)w * h * sizeof(XcursorPixel)];
+    XcursorPixel *dst = data.mutableBytes;
+    for (unsigned int py = 0; py < h; py++) {
+        for (unsigned int px = 0; px < w; px++) {
+            NSColor *c = [[rep colorAtX:px y:py]
+                            colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+            if (!c) { dst[py * w + px] = 0; continue; }
+            unsigned char r = (unsigned char)([c redComponent]   * 255.0 + 0.5);
+            unsigned char g = (unsigned char)([c greenComponent] * 255.0 + 0.5);
+            unsigned char b = (unsigned char)([c blueComponent]  * 255.0 + 0.5);
+            unsigned char a = (unsigned char)([c alphaComponent] * 255.0 + 0.5);
+            dst[py * w + px] = ((XcursorPixel)a << 24) | ((XcursorPixel)r << 16) |
+                               ((XcursorPixel)g <<  8) |  (XcursorPixel)b;
+        }
+    }
+    _pixels = [data copy];
+    _width  = w;
+    _height = h;
+    return self;
+}
+
+// Creates the X cursor on `display`. Pure X11: safe on any thread. Falls back
+// to the font cursor when there are no pixels or Xcursor refuses them.
+- (Cursor)createOnDisplay:(Display *)display {
+    if (_pixels) {
+        XcursorImage *ximg = XcursorImageCreate((int)_width, (int)_height);
+        if (ximg) {
+            ximg->xhot = _width  / 2;
+            ximg->yhot = _height / 2;
+            memcpy(ximg->pixels, _pixels.bytes, _pixels.length);
+            Cursor cursor = XcursorImageLoadCursor(display, ximg);
+            XcursorImageDestroy(ximg);
+            if (cursor != None) return cursor;
+        }
+    }
+    return XCreateFontCursor(display, _fallbackShape);
+}
+
+@end
+
+
 @implementation GrabCaptureManager
 
 #pragma mark - Singleton
@@ -127,150 +203,31 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     }
 }
 
-#pragma mark - Cursor builder
+#pragma mark - Capture cursor
 
-// Attempts to build an XCursor from the CameraPointer TIFF resource.
-// Extracted from _buildCameraPointerCursorOnDisplay: to avoid goto across
-// ObjC variable declarations under ARC. Returns None on any failure.
-- (Cursor)_tryBuildXcursorFromPointerImageOnDisplay:(Display *)display {
-    NSImage *pointerImg = [GrabResourceManager sharedManager].cameraPointerImage;
-    if (!pointerImg) return None;
-
-    NSBitmapImageRep *rep = nil;
-    for (NSImageRep *r in [pointerImg representations]) {
-        if ([r isKindOfClass:[NSBitmapImageRep class]]) {
-            rep = (NSBitmapImageRep *)r;
-            break;
-        }
+// Builds the capture cursor chosen in preferences. Main thread only.
+// CameraPointer (default) comes from the main bundle and falls back to
+// XC_hand2; the other types come from CursorTypes.gorm and fall back to
+// XC_left_ptr, so the capture cursor matches the Cursor panel button.
+- (GrabCaptureCursor *)_prepareCaptureCursor {
+    NSAssert([NSThread isMainThread], @"Build the capture cursor on the main thread.");
+    GrabCursorType type = [GrabPreferencesManager sharedManager].cursorType;
+    NSString *tiffName  = (type == GrabCursorTypeCameraPointer)
+                          ? nil : [GrabPreferencesManager tiffNameForCursorType:type];
+    if (!tiffName) {
+        NSImage *pointer = [GrabResourceManager sharedManager].cameraPointerImage;
+        if (!pointer) NSLog(@"GrabCaptureManager: CameraPointer cursor unavailable, using XC_hand2.");
+        return [[GrabCaptureCursor alloc] initWithImage:pointer fallbackShape:XC_hand2];
     }
-    if (!rep) {
-        NSData *tiffData = [pointerImg TIFFRepresentation];
-        if (tiffData) rep = [NSBitmapImageRep imageRepWithData:tiffData];
-    }
-    if (!rep) return None;
 
-    unsigned int imgW = (unsigned int)[rep pixelsWide];
-    unsigned int imgH = (unsigned int)[rep pixelsHigh];
-    if (imgW == 0 || imgH == 0) return None;
-
-    XcursorImage *ximg = XcursorImageCreate(imgW, imgH);
-    if (!ximg) return None;
-
-    ximg->xhot = imgW / 2;
-    ximg->yhot = imgH / 2;
-    XcursorPixel *dst = ximg->pixels;
-    for (unsigned int py = 0; py < imgH; py++) {
-        for (unsigned int px = 0; px < imgW; px++) {
-            NSUInteger idx = py * imgW + px;
-            NSColor *c = [[rep colorAtX:px y:py]
-                            colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
-            if (!c) { dst[idx] = 0; continue; }
-            unsigned char r = (unsigned char)([c redComponent]   * 255.0 + 0.5);
-            unsigned char g = (unsigned char)([c greenComponent] * 255.0 + 0.5);
-            unsigned char b = (unsigned char)([c blueComponent]  * 255.0 + 0.5);
-            unsigned char a = (unsigned char)([c alphaComponent] * 255.0 + 0.5);
-            dst[idx] = ((XcursorPixel)a << 24) |
-                       ((XcursorPixel)r << 16) |
-                       ((XcursorPixel)g <<  8) |
-                        (XcursorPixel)b;
-        }
-    }
-    Cursor cursor = XcursorImageLoadCursor(display, ximg);
-    XcursorImageDestroy(ximg);
-    return cursor; // None if XcursorImageLoadCursor failed
-}
-
-// Builds an XCursor from the CameraPointer TIFF resource.
-// Falls back to XC_hand2 if the image is unavailable or cursor creation fails.
-// Must be called from a background thread (pixel-level NSBitmapImageRep access).
-- (Cursor)_buildCameraPointerCursorOnDisplay:(Display *)display {
-    Cursor cursor = [self _tryBuildXcursorFromPointerImageOnDisplay:display];
-    if (cursor != None) return cursor;
-    NSLog(@"GrabCaptureManager: CameraPointer cursor unavailable, using XC_hand2.");
-    return XCreateFontCursor(display, XC_hand2);
-}
-
-// Builds an XCursor from a TIFF file inside the CursorTypes.gorm bundle.
-// The gorm bundle lives inside the main .app bundle under Resources/.
-// Falls back to the XC_left_ptr system cursor on any failure.
-// Must be called from a background thread (pixel-level NSBitmapImageRep access).
-- (Cursor)_buildCursorFromGormTiff:(NSString *)tiffName onDisplay:(Display *)display {
-    // Path: Grab.app/Resources/CursorTypes.gorm/<tiffName>.tiff
-    NSString *gormPath = [[NSBundle mainBundle] pathForResource:@"CursorTypes"
-                                                         ofType:@"gorm"];
-    if (!gormPath) {
-        NSLog(@"GrabCaptureManager: CursorTypes.gorm not found in bundle.");
-        return XCreateFontCursor(display, XC_left_ptr);
-    }
+    NSString *gormPath = [[NSBundle mainBundle] pathForResource:@"CursorTypes" ofType:@"gorm"];
     NSString *tiffPath = [[gormPath stringByAppendingPathComponent:tiffName]
                           stringByAppendingPathExtension:@"tiff"];
-    NSImage *img = [[NSImage alloc] initWithContentsOfFile:tiffPath];
-    if (!img) {
-        NSLog(@"GrabCaptureManager: could not load %@", tiffPath);
-        return XCreateFontCursor(display, XC_left_ptr);
-    }
-
-    NSBitmapImageRep *rep = nil;
-    for (NSImageRep *r in [img representations]) {
-        if ([r isKindOfClass:[NSBitmapImageRep class]]) { rep = (NSBitmapImageRep *)r; break; }
-    }
-    if (!rep) {
-        NSData *tiff = [img TIFFRepresentation];
-        if (tiff) rep = [NSBitmapImageRep imageRepWithData:tiff];
-    }
-    if (!rep) return XCreateFontCursor(display, XC_left_ptr);
-
-    unsigned int w = (unsigned int)[rep pixelsWide];
-    unsigned int h = (unsigned int)[rep pixelsHigh];
-    if (w == 0 || h == 0) return XCreateFontCursor(display, XC_left_ptr);
-
-    XcursorImage *ximg = XcursorImageCreate(w, h);
-    if (!ximg) return XCreateFontCursor(display, XC_left_ptr);
-    ximg->xhot = w / 2;
-    ximg->yhot = h / 2;
-    XcursorPixel *dst = ximg->pixels;
-    for (unsigned int py = 0; py < h; py++) {
-        for (unsigned int px = 0; px < w; px++) {
-            NSUInteger idx = py * w + px;
-            NSColor *c = [[rep colorAtX:px y:py]
-                            colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
-            if (!c) { dst[idx] = 0; continue; }
-            unsigned char r2 = (unsigned char)([c redComponent]   * 255.0 + 0.5);
-            unsigned char g  = (unsigned char)([c greenComponent] * 255.0 + 0.5);
-            unsigned char b  = (unsigned char)([c blueComponent]  * 255.0 + 0.5);
-            unsigned char a  = (unsigned char)([c alphaComponent] * 255.0 + 0.5);
-            dst[idx] = ((XcursorPixel)a << 24) |
-                       ((XcursorPixel)r2 << 16) |
-                       ((XcursorPixel)g  <<  8) |
-                        (XcursorPixel)b;
-        }
-    }
-    Cursor cursor = XcursorImageLoadCursor(display, ximg);
-    XcursorImageDestroy(ximg);
-    return (cursor != None) ? cursor : XCreateFontCursor(display, XC_left_ptr);
+    NSImage *image = tiffPath ? [[NSImage alloc] initWithContentsOfFile:tiffPath] : nil;
+    if (!image) NSLog(@"GrabCaptureManager: could not load cursor %@, using XC_left_ptr.", tiffName);
+    return [[GrabCaptureCursor alloc] initWithImage:image fallbackShape:XC_left_ptr];
 }
 
-// Returns the X11 Cursor for capture based on the saved cursorType preference.
-// GrabCursorTypeCameraPointer uses the main bundle TIFF (existing path).
-// All other types load their TIFF from CursorTypes.gorm and build an Xcursor,
-// so the cursor during capture is visually identical to the panel button image.
-- (Cursor)_buildCaptureCursorOnDisplay:(Display *)display {
-    GrabCursorType type = [GrabPreferencesManager sharedManager].cursorType;
-
-    // CameraPointer (default) uses the existing main-bundle path.
-    if (type == GrabCursorTypeCameraPointer) {
-        return [self _buildCameraPointerCursorOnDisplay:display];
-    }
-
-    // All other types: load the TIFF from CursorTypes.gorm.
-    NSString *tiffName = [GrabPreferencesManager tiffNameForCursorType:type];
-    if (tiffName) {
-        return [self _buildCursorFromGormTiff:tiffName onDisplay:display];
-    }
-
-    // Fallback (should never reach here).
-    return [self _buildCameraPointerCursorOnDisplay:display];
-}
 
 // Aborts the current capture: releases X11 resources and closes the panel
 // on the main thread. Called from background threads on timeout or error.
@@ -338,18 +295,18 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 
 - (void)_activateFullScreenCursor {
     [_animationController startMotionDrivenEyeAnimation];
-    [NSThread detachNewThreadSelector:@selector(_fullScreenCaptureThread)
+    [NSThread detachNewThreadSelector:@selector(_fullScreenCaptureThreadWithCursor:)
                              toTarget:self
-                           withObject:nil];
+                           withObject:[self _prepareCaptureCursor]];
 }
 
-- (void)_fullScreenCaptureThread {
+- (void)_fullScreenCaptureThreadWithCursor:(GrabCaptureCursor *)captureCursor {
     @autoreleasepool {
         Display *display = [self _openDisplay];
         if (!display) return;
 
         Window root   = DefaultRootWindow(display);
-        Cursor cursor = [self _buildCaptureCursorOnDisplay:display];
+        Cursor cursor = [captureCursor createOnDisplay:display];
 
         int grabResult = XGrabPointer(display, root, False,
                                       ButtonPressMask | PointerMotionMask,
@@ -430,9 +387,9 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 
 - (void)_activateWindowCursor {
     [_animationController startMotionDrivenEyeAnimation];
-    [NSThread detachNewThreadSelector:@selector(_windowCaptureThread)
+    [NSThread detachNewThreadSelector:@selector(_windowCaptureThreadWithCursor:)
                              toTarget:self
-                           withObject:nil];
+                           withObject:[self _prepareCaptureCursor]];
 }
 
 // Shows the capture cursor and waits (up to kGrabPointerTimeoutSeconds) for
@@ -441,9 +398,11 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 // a window that vanished meanwhile, and returns YES. Returns NO when the
 // pointer could not be grabbed or no click arrived; the capture should abort.
 // Releases the pointer grab and the cursor in every case.
-- (BOOL)_waitForClickedWindow:(Window *)windowOut onDisplay:(Display *)display {
+- (BOOL)_waitForClickedWindow:(Window *)windowOut
+                     onDisplay:(Display *)display
+                        cursor:(GrabCaptureCursor *)captureCursor {
     Window root   = DefaultRootWindow(display);
-    Cursor cursor = [self _buildCaptureCursorOnDisplay:display];
+    Cursor cursor = [captureCursor createOnDisplay:display];
 
     int grabResult = XGrabPointer(display, root, False,
                                   ButtonPressMask | PointerMotionMask,
@@ -507,13 +466,13 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     return [GrabImageProcessor captureWindow:window display:display];
 }
 
-- (void)_windowCaptureThread {
+- (void)_windowCaptureThreadWithCursor:(GrabCaptureCursor *)captureCursor {
     @autoreleasepool {
         Display *display = [self _openDisplay];
         if (!display) return;
 
         Window targetWindow = None;
-        if (![self _waitForClickedWindow:&targetWindow onDisplay:display]) {
+        if (![self _waitForClickedWindow:&targetWindow onDisplay:display cursor:captureCursor]) {
             XCloseDisplay(display);
             [_animationController performSelectorOnMainThread:@selector(closePanel)
                                                   withObject:nil
@@ -619,7 +578,8 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     if (!display) return nil;
     NSImage *image = nil;
     Window targetWindow = None;
-    if ([self _waitForClickedWindow:&targetWindow onDisplay:display]) {
+    GrabCaptureCursor *captureCursor = [self _prepareCaptureCursor];
+    if ([self _waitForClickedWindow:&targetWindow onDisplay:display cursor:captureCursor]) {
         image = [self _captureWindow:targetWindow onDisplay:display];
     }
     XCloseDisplay(display);
