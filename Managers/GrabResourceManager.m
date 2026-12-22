@@ -161,7 +161,16 @@ static dispatch_once_t      _sharedInstanceToken = 0;
         if (success) *success = NO;
         return nil;
     }
-    return [self _compositeBase:_backgroundImage withOverlay:overlay];
+    // _compositeBase:withOverlay: returns nil when the background
+    // (common_Tile) is missing: report that as a failure too, so the asset
+    // group is not marked as loaded with nil images.
+    NSImage *composite = [self _compositeBase:_backgroundImage withOverlay:overlay];
+    if (!composite) {
+        NSLog(@"GrabResourceManager: could not composite '%@.tiff' "
+              @"(background image not loaded).", name);
+        if (success) *success = NO;
+    }
+    return composite;
 }
 
 @end
