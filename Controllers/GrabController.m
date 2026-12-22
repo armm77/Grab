@@ -113,11 +113,19 @@
 }
 
 - (IBAction)copyImage:(id)sender {
-    NSImage *image = [self _activeImage];
-    if (!image) return;
-    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [self _writeImage:[self _activeImage]
+         toPasteboard:[NSPasteboard generalPasteboard]];
+}
+
+// Writes `image` as TIFF to `pb`, used by Copy and by the services.
+// Returns NO, leaving `pb` untouched, when there is no image or it has no
+// TIFF representation.
+- (BOOL)_writeImage:(nullable NSImage *)image toPasteboard:(NSPasteboard *)pb {
+    NSData *tiff = [image TIFFRepresentation];
+    if (!tiff) return NO;
     [pb declareTypes:@[NSPasteboardTypeTIFF] owner:nil];
-    [pb setData:[image TIFFRepresentation] forType:NSPasteboardTypeTIFF];
+    [pb setData:tiff forType:NSPasteboardTypeTIFF];
+    return YES;
 }
 
 - (IBAction)saveImage:(id)sender {
@@ -444,14 +452,9 @@ static const GrabCursorType kCursorLayout[2][5] = {
 - (void)_returnImage:(nullable NSImage *)image
         onPasteboard:(NSPasteboard *)pb
                error:(NSString * _Nullable __autoreleasing * _Nullable)err {
-    NSData *tiff = [image TIFFRepresentation];
-    if (!tiff) {
-        if (err) *err = NSLocalizedString(@"Grab: no image was captured.",
-                                          @"Service error");
-        return;
+    if (![self _writeImage:image toPasteboard:pb] && err) {
+        *err = NSLocalizedString(@"Grab: no image was captured.", @"Service error");
     }
-    [pb declareTypes:@[NSTIFFPboardType] owner:nil];
-    [pb setData:tiff forType:NSTIFFPboardType];
 }
 
 - (void)grabScreen:(NSPasteboard * _Nonnull)pb
