@@ -88,35 +88,6 @@ static const NSTimeInterval kTravelTickInterval = 0.016;  // ~60 fps
                                                    repeats:YES];
 }
 
-- (void)createPanelWithImage:(NSImage *)image
-                      target:(id)target
-                      action:(SEL)action {
-    [self closePanel];
-
-    NSRect panelFrame = NSMakeRect([self _finalPanelOrigin].x,
-                                   [self _finalPanelOrigin].y,
-                                   kPanelSize, kPanelSize);
-
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:panelFrame
-                                                styleMask:NSWindowStyleMaskBorderless
-                                                  backing:NSBackingStoreBuffered
-                                                    defer:NO];
-    [panel setLevel:NSStatusWindowLevel];
-
-    NSButton *button = [[NSButton alloc]
-        initWithFrame:NSMakeRect(0, 0, kPanelSize, kPanelSize)];
-    [button setBordered:NO];
-    [button setImage:image];
-    [button setTarget:target];
-    [button setAction:action];
-
-    [[panel contentView] addSubview:button];
-    [panel makeKeyAndOrderFront:nil];
-
-    _iconPanel  = panel;
-    _iconButton = button;
-}
-
 /// Linear interpolation — constant speed, no easing.
 static CGFloat linearstep(CGFloat t) {
     if (t <= 0.0) return 0.0;

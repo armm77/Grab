@@ -41,19 +41,6 @@ NS_ASSUME_NONNULL_BEGIN
                       action:(SEL)action
                  originPoint:(NSPoint)origin;
 
-/**
- * Creates the floating icon panel with the given image and attaches
- * action (on target) to the button inside it.
- * Panel appears directly at its final position with no travel animation.
- *
- * @param image   Initial button image.
- * @param target  Target for the button action.
- * @param action  Selector called when the button is clicked.
- */
-- (void)createPanelWithImage:(NSImage *)image
-                      target:(id)target
-                      action:(SEL)action;
-
 /// Closes the panel and releases it. Safe to call if already closed.
 - (void)closePanel;
 
