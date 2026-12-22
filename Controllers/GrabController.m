@@ -270,15 +270,8 @@ static const GrabCursorType kCursorLayout[2][5] = {
             NSButtonCell *cell  = [matrix cellAtRow:r column:c];
             GrabCursorType type = kCursorLayout[r][c];
 
+            // Style comes from the prototype cell; only tag and image vary.
             [cell setTag:(NSInteger)type];
-            [cell setButtonType:NSPushOnPushOffButton];
-            [cell setImagePosition:NSImageOnly];
-            [cell setTitle:@""];
-            [cell setBordered:YES];
-            [cell setBezelStyle:NSNeXTBezelStyle];
-            [cell setShowsStateBy:NSContentsCellMask | NSChangeBackgroundCellMask];
-            [cell setHighlightsBy:NSContentsCellMask | NSChangeBackgroundCellMask];
-            [cell setFocusRingType:NSFocusRingTypeNone];
 
             // CameraPointer has no TIFF name: it stays an empty button.
             NSImage *img = [[GrabResourceManager sharedManager]
