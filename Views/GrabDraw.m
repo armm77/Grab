@@ -84,10 +84,10 @@ void GrabDraw_releaseWindow(NSWindow *w) {
     _retainResultWindow(window);
 }
 
-+ (BOOL)saveImageToDisk:(NSImage *)image {
++ (nullable NSURL *)saveImageToDisk:(NSImage *)image {
     if (!image) {
         NSLog(@"GrabDraw: saveImageToDisk called with nil image.");
-        return NO;
+        return nil;
     }
 
     NSSavePanel *panel = [NXTSavePanel savePanel];
@@ -101,7 +101,7 @@ void GrabDraw_releaseWindow(NSWindow *w) {
 
     NSModalResponse response = [panel runModal];
     [panel setAccessoryView:nil]; // the panel is shared; leave it as found
-    if (response != NSModalResponseOK) return NO;
+    if (response != NSModalResponseOK) return nil;
 
     // The extension typed in the name wins over the pop-up: it decides the
     // format. Remember the pop-up choice for the next save.
@@ -112,15 +112,15 @@ void GrabDraw_releaseWindow(NSWindow *w) {
     NSURL *url = [panel URL];
     ext = [[url pathExtension] lowercaseString];
     NSData *data  = [self _imageDataFromImage:image withExtension:ext];
-    if (!data) return NO;
+    if (!data) return nil;
 
     NSError *error = nil;
     BOOL ok = [data writeToURL:url options:NSDataWritingAtomic error:&error];
     if (!ok) {
         NSLog(@"GrabDraw: failed to save — %@", error.localizedDescription);
-        return NO;
+        return nil;
     }
-    return YES;
+    return url;
 }
 
 #pragma mark - Save format
@@ -249,6 +249,8 @@ void GrabDraw_releaseWindow(NSWindow *w) {
     // close, causing a double-free. Lifetime is managed by _openWindows above.
     [window setReleasedWhenClosed:NO];
     [window setDelegate:window];
+    // A new capture is not on disk yet: closing it asks whether to save.
+    [window setDocumentEdited:YES];
     return window;
 }
 

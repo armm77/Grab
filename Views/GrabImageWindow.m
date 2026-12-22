@@ -16,9 +16,23 @@
 
 @implementation GrabImageWindow
 
+- (BOOL)saveImage {
+    NSURL *url = [GrabDraw saveImageToDisk:_capturedImage];
+    if (!url) return NO;
+    [self setTitle:[url lastPathComponent]];
+    [self setDocumentEdited:NO];
+    return YES;
+}
+
 #pragma mark - NSWindowDelegate
 
 - (BOOL)windowShouldClose:(id)sender {
+    // Already saved: close without asking.
+    if (![self isDocumentEdited]) {
+        GrabDraw_releaseWindow(self);
+        return YES;
+    }
+
     NSString *msg = [NSString stringWithFormat:
                      NSLocalizedString(@"Save changes to %@?",
                                        @"Close alert message"), [self title]];
@@ -32,7 +46,7 @@
 
     if (result == NSAlertDefaultReturn) {
         // Save — keep window open if user cancels the save panel.
-        BOOL saved = [GrabDraw saveImageToDisk:_capturedImage];
+        BOOL saved = [self saveImage];
         if (saved) {
             // User completed the save: drop our retain so ARC can free the window.
             GrabDraw_releaseWindow(self);

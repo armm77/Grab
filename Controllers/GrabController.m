@@ -120,7 +120,13 @@
 }
 
 - (IBAction)saveImage:(id)sender {
-    [GrabDraw saveImageToDisk:[self _activeImage]];
+    // Saving through the window marks it as saved, so closing it won't ask.
+    GrabImageWindow *window = [self _activeImageWindow];
+    if (window) {
+        [window saveImage];
+    } else {
+        [GrabDraw saveImageToDisk:[self _activeImage]];
+    }
 }
 
 // ── IBActions: Panels ─────────────────────────────────────────────────────────
@@ -387,14 +393,20 @@ kCursorLayout[2][5] = {
 // or the most recent capture when no capture window is main (e.g. all closed
 // or another panel is in front).
 - (nullable NSImage *)_activeImage {
+    NSImage *image = [[self _activeImageWindow] capturedImage];
+    return image ?: [GrabSession sharedSession].capturedImage;
+}
+
+// The frontmost capture window holding an image, if any.
+- (nullable GrabImageWindow *)_activeImageWindow {
     for (NSWindow *window in @[[NSApp mainWindow] ?: [NSNull null],
                                [NSApp keyWindow]  ?: [NSNull null]]) {
-        if ([window isKindOfClass:[GrabImageWindow class]]) {
-            NSImage *image = [(GrabImageWindow *)window capturedImage];
-            if (image) return image;
+        if ([window isKindOfClass:[GrabImageWindow class]] &&
+            [(GrabImageWindow *)window capturedImage]) {
+            return (GrabImageWindow *)window;
         }
     }
-    return [GrabSession sharedSession].capturedImage;
+    return nil;
 }
 
 // Keeps the Inspector in step with the capture window the user brings forward.

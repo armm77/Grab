@@ -38,10 +38,10 @@ NS_ASSUME_NONNULL_BEGIN
 /**
  * Presents a save panel and writes image to the chosen location.
  *
- * @param image  The NSImage to save. If nil, logs and returns NO.
- * @return       YES on success, NO if the user cancelled or save failed.
+ * @param image  The NSImage to save. If nil, logs and returns nil.
+ * @return       The file written, or nil if the user cancelled or the save failed.
  */
-+ (BOOL)saveImageToDisk:(nullable NSImage *)image;
++ (nullable NSURL *)saveImageToDisk:(nullable NSImage *)image;
 
 @end
 

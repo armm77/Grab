@@ -17,14 +17,20 @@ NS_ASSUME_NONNULL_BEGIN
 /**
  * GrabImageWindow
  *
- * NSWindow subclass that intercepts the close button and presents a
- * native NextSpace NXTRunAlertPanel (Save / Don't Save / Cancel)
+ * NSWindow subclass that intercepts the close button and, while the capture
+ * has unsaved changes (isDocumentEdited), presents a native NextSpace
+ * NXTRunAlertPanel (Save / Don't Save / Cancel)
  * before closing the captured image window.
  */
 @interface GrabImageWindow : NSWindow
 
 /// The captured image held by this window. Used by the Save action.
 @property (nonatomic, strong) NSImage *capturedImage;
+
+/// Shows the save panel for capturedImage. On success the window takes the
+/// saved file name as its title and is marked as not edited, so closing it
+/// no longer asks to save. Returns NO if the user cancelled or saving failed.
+- (BOOL)saveImage;
 
 @end
 
