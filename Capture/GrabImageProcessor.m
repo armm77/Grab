@@ -53,6 +53,41 @@ int GrabXErrorTrapEnd(Display *display) {
 
 @implementation GrabImageProcessor
 
+#pragma mark - Private: pixel channel helpers
+
+// Returns k (0–3) when `mask` is exactly 0xFF << (8 * k), i.e. the channel is
+// one whole byte of a 32-bit pixel value; returns -1 otherwise.
+static int _byteIndexOfMask(unsigned long mask) {
+    for (int k = 0; k < 4; k++) {
+        if (mask == (0xFFUL << (8 * k))) return k;
+    }
+    return -1;
+}
+
+// Position and width of one colour channel inside a pixel value.
+typedef struct {
+    unsigned long mask;
+    int           shift; // index of the mask's lowest set bit
+    int           bits;  // number of set bits in the mask
+} GrabChannel;
+
+static GrabChannel _channelForMask(unsigned long mask) {
+    GrabChannel c = { mask, 0, 0 };
+    if (mask == 0) return c;
+    while (((mask >> c.shift) & 1UL) == 0) c.shift++;
+    while (((mask >> (c.shift + c.bits)) & 1UL) != 0) c.bits++;
+    return c;
+}
+
+// Extracts a channel from `pixel` and scales it to the 0–255 range.
+static inline unsigned char _channelValue(unsigned long pixel, GrabChannel c) {
+    if (c.bits == 0) return 0;
+    unsigned long v = (pixel & c.mask) >> c.shift;
+    if (c.bits >= 8) return (unsigned char)(v >> (c.bits - 8));
+    unsigned long max = (1UL << c.bits) - 1;
+    return (unsigned char)((v * 255 + max / 2) / max);
+}
+
 #pragma mark - Private: XImage → NSBitmapImageRep
 
 + (NSBitmapImageRep *)_bitmapRepFromXImage:(XImage *)xImage
@@ -86,41 +121,32 @@ int GrabXErrorTrapEnd(Display *display) {
     //
     // Conditions required for safe direct access:
     //   - ZPixmap format (pixels packed in scanline order, no XY bit-planes)
-    //   - 32 bits per pixel (the universal X11 visual depth on modern hardware)
-    //   - 8 bits per channel in the red/green/blue masks (0xFF each)
+    //   - 32 bits per pixel (the usual layout for 24/32-bit TrueColor visuals)
+    //   - each of the red/green/blue masks is one whole, byte-aligned byte
+    //     (0xFF, 0xFF00, 0xFF0000 or 0xFF000000), so every channel can be read
+    //     as a single byte of the pixel.
     //
-    // On little-endian hosts (x86, aarch64) X11 stores each pixel as BGRA in
-    // memory, so byte offsets are: [0]=B [1]=G [2]=R [3]=pad.
-    // On big-endian hosts the byte order is ARGB, so offsets flip to:
-    // [1]=R [2]=G [3]=B.
+    // For the common masks R=0xFF0000 G=0xFF00 B=0xFF, an LSBFirst image
+    // stores each pixel as B,G,R,pad in memory and an MSBFirst image as
+    // pad,R,G,B; the byte offsets below account for either order.
     //
-    // If any condition is not met we fall back to XGetPixel(), which handles
-    // all depths and formats correctly at the cost of ~10–20× more overhead.
+    // Anything else (16-bit visuals, odd masks) goes through XGetPixel(),
+    // which handles every depth and format at ~10–20× the cost.
 
-    BOOL usedFastPath = NO;
+    int rByte = _byteIndexOfMask(xImage->red_mask);
+    int gByte = _byteIndexOfMask(xImage->green_mask);
+    int bByte = _byteIndexOfMask(xImage->blue_mask);
 
     if (xImage->format == ZPixmap &&
         xImage->bits_per_pixel == 32 &&
-        (xImage->red_mask   & 0xFF) == 0 &&
-        (xImage->green_mask & 0xFF) == 0 &&
-        (xImage->blue_mask  & 0xFF) == 0)
+        rByte >= 0 && gByte >= 0 && bByte >= 0)
     {
-        // Determine per-channel byte offsets from the masks, which are
-        // guaranteed to be 0x00FF0000 / 0x0000FF00 / 0x000000FF in some order.
-        int rShift = 0, gShift = 0, bShift = 0;
-        unsigned long rm = xImage->red_mask;
-        unsigned long gm = xImage->green_mask;
-        unsigned long bm = xImage->blue_mask;
-        while (rm > 0xFF) { rm >>= 8; rShift++; }
-        while (gm > 0xFF) { gm >>= 8; gShift++; }
-        while (bm > 0xFF) { bm >>= 8; bShift++; }
-
-        // Adjust for host byte order: on big-endian hosts the bytes inside
-        // each 32-bit word are reversed relative to the mask offsets.
+        // Mask byte k is the k-th least significant byte of the pixel value;
+        // in memory it is at offset k (LSBFirst) or 3 - k (MSBFirst).
         if (xImage->byte_order == MSBFirst) {
-            rShift = 3 - rShift;
-            gShift = 3 - gShift;
-            bShift = 3 - bShift;
+            rByte = 3 - rByte;
+            gByte = 3 - gByte;
+            bByte = 3 - bByte;
         }
 
         const unsigned char *src = (const unsigned char *)xImage->data;
@@ -131,30 +157,35 @@ int GrabXErrorTrapEnd(Display *display) {
             unsigned char       *dst = data + y * width * 4;
             for (NSUInteger x = 0; x < width; x++) {
                 const unsigned char *px = row + x * 4;
-                dst[0] = px[rShift]; // R
-                dst[1] = px[gShift]; // G
-                dst[2] = px[bShift]; // B
-                dst[3] = 0xFF;       // A
+                dst[0] = px[rByte]; // R
+                dst[1] = px[gByte]; // G
+                dst[2] = px[bByte]; // B
+                dst[3] = 0xFF;      // A
                 dst += 4;
             }
         }
-        usedFastPath = YES;
+        return rep;
     }
 
-    if (!usedFastPath) {
-        // Fallback: XGetPixel() handles any depth, format, and byte order.
-        NSLog(@"GrabImageProcessor: using XGetPixel fallback "
-              @"(format=%d bpp=%d byte_order=%d).",
-              xImage->format, xImage->bits_per_pixel, xImage->byte_order);
-        for (NSUInteger y = 0; y < height; y++) {
-            for (NSUInteger x = 0; x < width; x++) {
-                unsigned long pixel = XGetPixel(xImage, (int)x, (int)y);
-                NSUInteger idx = (y * width + x) * 4;
-                data[idx + 0] = (unsigned char)((pixel & xImage->red_mask)   >> 16);
-                data[idx + 1] = (unsigned char)((pixel & xImage->green_mask) >>  8);
-                data[idx + 2] = (unsigned char)( pixel & xImage->blue_mask);
-                data[idx + 3] = 0xFF;
-            }
+    // Fallback: XGetPixel() handles any depth, format and byte order. Each
+    // channel is extracted with its own mask and scaled to 8 bits, so 16-bit
+    // (5-6-5) and other non-8-bit layouts come out with correct colours.
+    NSLog(@"GrabImageProcessor: using XGetPixel fallback "
+          @"(format=%d bpp=%d byte_order=%d masks=%#lx/%#lx/%#lx).",
+          xImage->format, xImage->bits_per_pixel, xImage->byte_order,
+          xImage->red_mask, xImage->green_mask, xImage->blue_mask);
+    GrabChannel r = _channelForMask(xImage->red_mask);
+    GrabChannel g = _channelForMask(xImage->green_mask);
+    GrabChannel b = _channelForMask(xImage->blue_mask);
+    for (NSUInteger y = 0; y < height; y++) {
+        unsigned char *dst = data + y * width * 4;
+        for (NSUInteger x = 0; x < width; x++) {
+            unsigned long pixel = XGetPixel(xImage, (int)x, (int)y);
+            dst[0] = _channelValue(pixel, r);
+            dst[1] = _channelValue(pixel, g);
+            dst[2] = _channelValue(pixel, b);
+            dst[3] = 0xFF;
+            dst += 4;
         }
     }
 
