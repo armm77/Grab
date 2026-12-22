@@ -36,7 +36,8 @@
 	    heightField,
 	    depthField,
 	    sizeField,
-	    alphaCheckbox
+	    alphaCheckbox,
+	    inspectorPanel
 	);
 	Super = NSObject;
     };

@@ -12,6 +12,7 @@
 #import "GrabPreferencesManager.h"
 #import "GrabCaptureManager.h"
 #import "GrabDraw.h"
+#import "GrabImageWindow.h"
 
 @interface GrabController ()
 @property (nonatomic, strong) id helpPanel;
@@ -33,6 +34,18 @@
 /// This is the earliest safe point to update the audio menu title.
 - (void)awakeFromNib {
     [self _updateAudioMenuTitle];
+
+    // awakeFromNib runs again for every panel nib loaded with self as owner;
+    // register for main-window changes only the first time.
+    static BOOL observing = NO;
+    if (!observing) {
+        observing = YES;
+        [[NSNotificationCenter defaultCenter]
+            addObserver:self
+               selector:@selector(_mainWindowDidChange:)
+                   name:NSWindowDidBecomeMainNotification
+                 object:nil];
+    }
 }
 
 - (void)applicationWillFinishLaunching:(NSNotification *)notification {
@@ -91,7 +104,7 @@
 // ── IBActions: Image operations ───────────────────────────────────────────────
 
 - (IBAction)printImage:(id)sender {
-    NSImage *image = [GrabSession sharedSession].capturedImage;
+    NSImage *image = [self _activeImage];
     if (!image) return;
     NSImageView *view = [[NSImageView alloc]
         initWithFrame:NSMakeRect(0, 0, image.size.width, image.size.height)];
@@ -100,7 +113,7 @@
 }
 
 - (IBAction)copyImage:(id)sender {
-    NSImage *image = [GrabSession sharedSession].capturedImage;
+    NSImage *image = [self _activeImage];
     if (!image) return;
     NSPasteboard *pb = [NSPasteboard generalPasteboard];
     [pb declareTypes:@[NSPasteboardTypeTIFF] owner:nil];
@@ -108,7 +121,7 @@
 }
 
 - (IBAction)saveImage:(id)sender {
-    [GrabDraw saveImageToDisk:[GrabSession sharedSession].capturedImage];
+    [GrabDraw saveImageToDisk:[self _activeImage]];
 }
 
 // ── IBActions: Panels ─────────────────────────────────────────────────────────
@@ -313,7 +326,7 @@ kCursorLayout[2][5] = {
 
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
     SEL action = [menuItem action];
-    BOOL hasImage = [[GrabSession sharedSession] hasImage];
+    BOOL hasImage = ([self _activeImage] != nil);
     if (action == @selector(printImage:)         ||
         action == @selector(copyImage:)          ||
         action == @selector(saveImage:)          ||
@@ -371,8 +384,34 @@ kCursorLayout[2][5] = {
     [self.audioMenuItem setTitle:title];
 }
 
+// Image the user is working with: the one in the frontmost capture window,
+// or the most recent capture when no capture window is main (e.g. all closed
+// or another panel is in front).
+- (nullable NSImage *)_activeImage {
+    for (NSWindow *window in @[[NSApp mainWindow] ?: [NSNull null],
+                               [NSApp keyWindow]  ?: [NSNull null]]) {
+        if ([window isKindOfClass:[GrabImageWindow class]]) {
+            NSImage *image = [(GrabImageWindow *)window capturedImage];
+            if (image) return image;
+        }
+    }
+    return [GrabSession sharedSession].capturedImage;
+}
+
+// Keeps the Inspector in step with the capture window the user brings forward.
+// Use the notification's window: NSApp learns about the new main window from
+// this same notification, so -[NSApp mainWindow] may still be the old one.
+- (void)_mainWindowDidChange:(NSNotification *)note {
+    if (_inspectorPanel && [note.object isKindOfClass:[GrabImageWindow class]]) {
+        [self _refreshInspectorFieldsWithImage:[(GrabImageWindow *)note.object capturedImage]];
+    }
+}
+
 - (void)_refreshInspectorFields {
-    NSImage *image = [GrabSession sharedSession].capturedImage;
+    [self _refreshInspectorFieldsWithImage:[self _activeImage]];
+}
+
+- (void)_refreshInspectorFieldsWithImage:(nullable NSImage *)image {
     if (!image) {
         [_widthField    setStringValue:@"0000"];
         [_heightField   setStringValue:@"0000"];
