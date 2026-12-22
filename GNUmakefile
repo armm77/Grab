@@ -62,7 +62,6 @@ Grab_RESOURCE_FILES = \
 	Resources/CursorTypes.gorm \
 	Resources/HelpPanel.gorm \
 	Resources/CameraNormal.tiff \
-	Resources/ArrowCursor.tiff \
 	Resources/CameraEye1.tiff \
 	Resources/CameraEye2.tiff \
 	Resources/CameraEye3.tiff \
@@ -71,15 +70,7 @@ Grab_RESOURCE_FILES = \
 	Resources/CameraWatch.tiff \
 	Resources/CameraWatchFlash.tiff \
 	Resources/common_Tile.tiff \
-	Resources/copyCursor.tiff \
-	Resources/genericCursor.tiff \
-	Resources/HelpCursor.tiff \
-	Resources/IbeamCursor.tiff \
-	Resources/linkCursor.tiff \
 	Resources/PiePieces.tiff \
-	Resources/PlaceCursor.tiff \
-	Resources/PointerCursor.tiff \
-	Resources/WaitCursor.tiff \
 	Resources/Grab.App.tiff \
 	Resources/HelpPanel.rtf \
 	Resources/CloseShutter.wav \
