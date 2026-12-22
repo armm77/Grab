@@ -55,16 +55,15 @@ static dispatch_once_t      _sharedInstanceToken = 0;
 }
 
 - (BOOL)loadResources {
-    // Each asset group is loaded independently. A failure in an optional
-    // group does not block groups that are already loaded.
-    // Order: ok && [loader] — the loader is always called (the if-guard above
-    // ensures this only runs when the group is not yet loaded), and ok
-    // accumulates failures without short-circuiting the other groups.
-    BOOL ok = YES;
-    if (!_coreAssetsLoaded)          ok = ok && [self _loadCoreAssets];
-    if (!_timedCaptureAssetsLoaded)  ok = ok && [self _loadTimedCaptureAssets];
-    if (!_pointerAssetLoaded)        ok = ok && [self _loadPointerAsset];
-    return ok;
+    // Each asset group is loaded independently, so a failure in one group
+    // never stops the others from loading. Only the core assets are required:
+    // timed capture checks its own images (piePiecesImage, cameraWatchImage),
+    // and a missing CameraPointer image just means the capture cursor falls
+    // back to XC_hand2.
+    if (!_coreAssetsLoaded)          [self _loadCoreAssets];
+    if (!_timedCaptureAssetsLoaded)  [self _loadTimedCaptureAssets];
+    if (!_pointerAssetLoaded)        [self _loadPointerAsset];
+    return _coreAssetsLoaded;
 }
 
 // ── Asset group loaders ───────────────────────────────────────────────────────

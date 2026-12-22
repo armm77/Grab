@@ -47,7 +47,9 @@ NS_ASSUME_NONNULL_BEGIN
 /**
  * Loads all image resources from the main bundle.
  * Safe to call multiple times — subsequent calls are no-ops if already loaded.
- * Returns YES on full success, NO if any required asset failed to load.
+ * Returns YES when the core assets (used by every capture mode) are loaded.
+ * Timed-capture and CameraPointer images are optional: check their
+ * properties before use.
  */
 - (BOOL)loadResources;
 
