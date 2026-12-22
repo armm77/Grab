@@ -23,7 +23,6 @@
 @property (nonatomic, weak)   IBOutlet NSTextField *verField;
 @property (nonatomic, weak)   IBOutlet NSTextField *copyrightField;
 @property (nonatomic, weak)   IBOutlet NSTextView  *helpText;
-@property (nonatomic, strong) NSPasteboard *pendingServicePasteboard;
 @end
 
 @implementation GrabController
@@ -441,50 +440,44 @@ kCursorLayout[2][5] = {
 
 // ── Services provider ─────────────────────────────────────────────────────────
 
-- (void)_serviceCaptureDone:(NSNotification *)note {
-    [[NSNotificationCenter defaultCenter] removeObserver:self
-                                                    name:[note name]
-                                                  object:nil];
-    NSImage *image = [GrabSession sharedSession].capturedImage;
-    NSPasteboard *pb = _pendingServicePasteboard;
-    self.pendingServicePasteboard = nil;
+// The requesting application reads `pb` as soon as these methods return, so
+// each one captures synchronously and writes the TIFF before returning.
 
-    if (!image || !pb) return;
+- (void)_returnImage:(nullable NSImage *)image
+        onPasteboard:(NSPasteboard *)pb
+               error:(NSString * _Nullable __autoreleasing * _Nullable)err {
     NSData *tiff = [image TIFFRepresentation];
-    if (tiff) {
-        [pb declareTypes:@[@"NSTIFFPboardType"] owner:nil];
-        [pb setData:tiff forType:@"NSTIFFPboardType"];
+    if (!tiff) {
+        if (err) *err = NSLocalizedString(@"Grab: no image was captured.",
+                                          @"Service error");
+        return;
     }
-}
-
-- (void)_startServiceCapture:(NSPasteboard *)pb {
-    self.pendingServicePasteboard = pb;
-    [[NSNotificationCenter defaultCenter]
-        addObserver:self
-           selector:@selector(_serviceCaptureDone:)
-               name:GrabSessionDidUpdateImageNotification
-             object:nil];
+    [pb declareTypes:@[NSTIFFPboardType] owner:nil];
+    [pb setData:tiff forType:NSTIFFPboardType];
 }
 
 - (void)grabScreen:(NSPasteboard * _Nonnull)pb
           userData:(NSString * _Nullable)ud
              error:(NSString * _Nullable __autoreleasing * _Nullable)err {
-    [self _startServiceCapture:pb];
-    [[GrabCaptureManager sharedManager] captureFullScreenFromMenuOrigin:NSZeroPoint];
+    [self _returnImage:[[GrabCaptureManager sharedManager] captureFullScreenNow]
+          onPasteboard:pb
+                 error:err];
 }
 
 - (void)grabSelection:(NSPasteboard * _Nonnull)pb
              userData:(NSString * _Nullable)ud
                 error:(NSString * _Nullable __autoreleasing * _Nullable)err {
-    [self _startServiceCapture:pb];
-    [[GrabCaptureManager sharedManager] captureScreenSection];
+    [self _returnImage:[[GrabCaptureManager sharedManager] captureScreenSectionNow]
+          onPasteboard:pb
+                 error:err];
 }
 
 - (void)grabWindow:(NSPasteboard * _Nonnull)pb
           userData:(NSString * _Nullable)ud
              error:(NSString * _Nullable __autoreleasing * _Nullable)err {
-    [self _startServiceCapture:pb];
-    [[GrabCaptureManager sharedManager] captureWindowFromMenuOrigin:NSZeroPoint];
+    [self _returnImage:[[GrabCaptureManager sharedManager] captureWindowNow]
+          onPasteboard:pb
+                 error:err];
 }
 
 @end

@@ -381,12 +381,7 @@ static dispatch_once_t     _sharedInstanceToken = 0;
                                               withObject:nil
                                            waitUntilDone:YES];
 
-        XWindowAttributes gwa;
-        XGetWindowAttributes(display, root, &gwa);
-        NSRect rect  = NSMakeRect(0, 0, gwa.width, gwa.height);
-        NSImage *image = [GrabImageProcessor captureRect:rect
-                                                 display:display
-                                              rootWindow:root];
+        NSImage *image = [self _captureFullScreenOnDisplay:display];
         XCloseDisplay(display);
 
         if (!image) {
@@ -414,13 +409,7 @@ static dispatch_once_t     _sharedInstanceToken = 0;
         Display *display = [self _openDisplay];
         if (!display) return;
 
-        Window root = DefaultRootWindow(display);
-        XWindowAttributes gwa;
-        XGetWindowAttributes(display, root, &gwa);
-        NSRect rect  = NSMakeRect(0, 0, gwa.width, gwa.height);
-        NSImage *image = [GrabImageProcessor captureRect:rect
-                                                 display:display
-                                              rootWindow:root];
+        NSImage *image = [self _captureFullScreenOnDisplay:display];
         XCloseDisplay(display);
 
         if (!image) {
@@ -446,58 +435,91 @@ static dispatch_once_t     _sharedInstanceToken = 0;
                            withObject:nil];
 }
 
+// Shows the capture cursor and waits (up to kGrabPointerTimeoutSeconds) for
+// the user to click. On a click, stores in *windowOut the top-level window
+// under the pointer (a direct child of root), or None for the root/desktop or
+// a window that vanished meanwhile, and returns YES. Returns NO when the
+// pointer could not be grabbed or no click arrived; the capture should abort.
+// Releases the pointer grab and the cursor in every case.
+- (BOOL)_waitForClickedWindow:(Window *)windowOut onDisplay:(Display *)display {
+    Window root   = DefaultRootWindow(display);
+    Cursor cursor = [self _buildCaptureCursorOnDisplay:display];
+
+    int grabResult = XGrabPointer(display, root, False,
+                                  ButtonPressMask | PointerMotionMask,
+                                  GrabModeAsync, GrabModeAsync,
+                                  None, cursor, CurrentTime);
+    if (grabResult != GrabSuccess) {
+        NSLog(@"GrabCaptureManager: XGrabPointer failed (%d) for window.", grabResult);
+        XFreeCursor(display, cursor);
+        return NO;
+    }
+
+    XEvent event;
+    BOOL clicked = [self _waitForButtonPressOnDisplay:display event:&event];
+    XUngrabPointer(display, CurrentTime);
+    XFreeCursor(display, cursor);
+    if (!clicked) return NO;
+
+    // Walk up the window tree until we reach a direct child of root.
+    // The clicked window may vanish meanwhile; trap the resulting X error
+    // so it falls back to a full-screen capture instead of killing Grab.
+    Window targetWindow = event.xbutton.subwindow;
+    GrabXErrorTrapBegin(display);
+    if (targetWindow != None) {
+        Window parent = targetWindow;
+        Window rootCheck, parentCheck;
+        Window *children  = NULL;
+        unsigned int nchildren = 0;
+        while (parent != None && parent != root) {
+            targetWindow = parent;
+            if (!XQueryTree(display, targetWindow,
+                            &rootCheck, &parentCheck,
+                            &children, &nchildren)) break;
+            if (children) XFree(children);
+            children = NULL;
+            if (parentCheck == root) break;
+            parent = parentCheck;
+        }
+    }
+    if (GrabXErrorTrapEnd(display) != Success) {
+        NSLog(@"GrabCaptureManager: clicked window vanished; capturing full screen.");
+        targetWindow = None;
+    }
+
+    *windowOut = targetWindow;
+    return YES;
+}
+
+// Captures the whole screen.
+- (nullable NSImage *)_captureFullScreenOnDisplay:(Display *)display {
+    Window root = DefaultRootWindow(display);
+    XWindowAttributes gwa;
+    XGetWindowAttributes(display, root, &gwa);
+    return [GrabImageProcessor captureRect:NSMakeRect(0, 0, gwa.width, gwa.height)
+                                   display:display
+                                rootWindow:root];
+}
+
+// Captures `window`, or the whole screen when it is None.
+- (nullable NSImage *)_captureWindow:(Window)window onDisplay:(Display *)display {
+    if (window == None) return [self _captureFullScreenOnDisplay:display];
+    return [GrabImageProcessor captureWindow:window display:display];
+}
+
 - (void)_windowCaptureThread {
     @autoreleasepool {
         Display *display = [self _openDisplay];
         if (!display) return;
 
-        Window root   = DefaultRootWindow(display);
-        Cursor cursor = [self _buildCaptureCursorOnDisplay:display];
-
-        int grabResult = XGrabPointer(display, root, False,
-                                      ButtonPressMask | PointerMotionMask,
-                                      GrabModeAsync, GrabModeAsync,
-                                      None, cursor, CurrentTime);
-        if (grabResult != GrabSuccess) {
-            NSLog(@"GrabCaptureManager: XGrabPointer failed (%d) for window.", grabResult);
-            [self _abortCaptureWithDisplay:display cursor:cursor];
+        Window targetWindow = None;
+        if (![self _waitForClickedWindow:&targetWindow onDisplay:display]) {
+            XCloseDisplay(display);
+            [_animationController performSelectorOnMainThread:@selector(closePanel)
+                                                  withObject:nil
+                                               waitUntilDone:NO];
             return;
         }
-
-        XEvent event;
-        if (![self _waitForButtonPressOnDisplay:display event:&event]) {
-            [self _abortCaptureWithDisplay:display cursor:cursor];
-            return;
-        }
-
-        // Walk up the window tree until we reach a direct child of root.
-        // The clicked window may vanish meanwhile; trap the resulting X error
-        // so it falls back to a full-screen capture instead of killing Grab.
-        Window targetWindow = event.xbutton.subwindow;
-        GrabXErrorTrapBegin(display);
-        if (targetWindow != None) {
-            Window parent = targetWindow;
-            Window rootCheck, parentCheck;
-            Window *children  = NULL;
-            unsigned int nchildren = 0;
-            while (parent != None && parent != root) {
-                targetWindow = parent;
-                if (!XQueryTree(display, targetWindow,
-                                &rootCheck, &parentCheck,
-                                &children, &nchildren)) break;
-                if (children) XFree(children);
-                children = NULL;
-                if (parentCheck == root) break;
-                parent = parentCheck;
-            }
-        }
-        if (GrabXErrorTrapEnd(display) != Success) {
-            NSLog(@"GrabCaptureManager: clicked window vanished; capturing full screen.");
-            targetWindow = None;
-        }
-
-        XUngrabPointer(display, CurrentTime);
-        XFreeCursor(display, cursor);
 
         [_animationController performSelectorOnMainThread:@selector(_stopMotionAndShowFlash)
                                               withObject:nil
@@ -510,18 +532,7 @@ static dispatch_once_t     _sharedInstanceToken = 0;
                                               withObject:nil
                                            waitUntilDone:YES];
 
-        NSImage *image = nil;
-        if (targetWindow == None) {
-            XWindowAttributes gwa;
-            XGetWindowAttributes(display, root, &gwa);
-            NSRect rect = NSMakeRect(0, 0, gwa.width, gwa.height);
-            image = [GrabImageProcessor captureRect:rect
-                                            display:display
-                                         rootWindow:root];
-        } else {
-            image = [GrabImageProcessor captureWindow:targetWindow display:display];
-        }
-
+        NSImage *image = [self _captureWindow:targetWindow onDisplay:display];
         XCloseDisplay(display);
 
         if (!image) {
@@ -543,23 +554,24 @@ static dispatch_once_t     _sharedInstanceToken = 0;
                            withObject:nil];
 }
 
+// Lets the user drag a rectangle and captures it. Returns nil when the
+// selection is cancelled (key press) or empty.
+- (nullable NSImage *)_captureSectionOnDisplay:(Display *)display {
+    Window root = DefaultRootWindow(display);
+    NSRect selectedRect = [self _runRubberBandSelectionOnDisplay:display root:root];
+    if (selectedRect.size.width <= 0 || selectedRect.size.height <= 0) {
+        NSLog(@"GrabCaptureManager: section capture cancelled.");
+        return nil;
+    }
+    return [GrabImageProcessor captureRect:selectedRect display:display rootWindow:root];
+}
+
 - (void)_sectionCaptureThread {
     @autoreleasepool {
         Display *display = [self _openDisplay];
         if (!display) return;
 
-        Window root = DefaultRootWindow(display);
-        NSRect selectedRect = [self _runRubberBandSelectionOnDisplay:display root:root];
-
-        if (selectedRect.size.width <= 0 || selectedRect.size.height <= 0) {
-            NSLog(@"GrabCaptureManager: section capture cancelled.");
-            XCloseDisplay(display);
-            return;
-        }
-
-        NSImage *image = [GrabImageProcessor captureRect:selectedRect
-                                                 display:display
-                                              rootWindow:root];
+        NSImage *image = [self _captureSectionOnDisplay:display];
         XCloseDisplay(display);
 
         if (!image) {
@@ -574,6 +586,44 @@ static dispatch_once_t     _sharedInstanceToken = 0;
                                withObject:image
                             waitUntilDone:YES];
     }
+}
+
+#pragma mark - Synchronous capture (services)
+
+// The services requester reads the pasteboard as soon as the provider method
+// returns, so service captures must finish before returning. These run on the
+// calling (main) thread, without the icon panel animation, image window or
+// sounds, and return the image directly.
+
+- (NSImage *)captureFullScreenNow {
+    Display *display = [self _openDisplay];
+    if (!display) return nil;
+    NSImage *image = [self _captureFullScreenOnDisplay:display];
+    XCloseDisplay(display);
+    return image;
+}
+
+- (NSImage *)captureScreenSectionNow {
+    Display *display = [self _openDisplay];
+    if (!display) return nil;
+    NSImage *image = [self _captureSectionOnDisplay:display];
+    XCloseDisplay(display);
+    return image;
+}
+
+- (NSImage *)captureWindowNow {
+    if (![[GrabResourceManager sharedManager] loadResources]) {
+        NSLog(@"GrabCaptureManager: resources not ready for window capture.");
+    }
+    Display *display = [self _openDisplay];
+    if (!display) return nil;
+    NSImage *image = nil;
+    Window targetWindow = None;
+    if ([self _waitForClickedWindow:&targetWindow onDisplay:display]) {
+        image = [self _captureWindow:targetWindow onDisplay:display];
+    }
+    XCloseDisplay(display);
+    return image;
 }
 
 // ── SelectCursor bitmap (16×16, inverted-L shape) ────────────────────────────

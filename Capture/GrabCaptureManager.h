@@ -60,6 +60,19 @@ NS_ASSUME_NONNULL_BEGIN
  */
 - (void)captureScreenSection;
 
+// ── Synchronous capture (services) ───────────────────────────────────────────
+
+/**
+ * Capture variants for the Services menu. They run on the calling thread and
+ * return only when the capture is done (or cancelled), because the requesting
+ * application reads the pasteboard as soon as the service method returns.
+ * No panel animation, result window or sounds. Return nil on failure, on
+ * cancellation or (window capture) if no click arrives within 30 seconds.
+ */
+- (nullable NSImage *)captureFullScreenNow;
+- (nullable NSImage *)captureScreenSectionNow;
+- (nullable NSImage *)captureWindowNow;
+
 /**
  * Cancels any pending capture timers. Call from -applicationWillTerminate:.
  */
