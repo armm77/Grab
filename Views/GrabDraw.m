@@ -16,6 +16,9 @@
 #import <DesktopKit/NXTSavePanel.h>
 #import <math.h>
 
+// Defaults key: main extension of the format last chosen in the save panel.
+static NSString *const kGrabSaveFormatKey = @"GrabSaveFormat";
+
 // Under ARC with setReleasedWhenClosed:NO, NSWindow has no implicit owner after
 // -makeKeyAndOrderFront: returns. We keep every result window alive by holding
 // a strong reference here; the window removes itself via GrabDraw_releaseWindow
@@ -88,15 +91,26 @@ void GrabDraw_releaseWindow(NSWindow *w) {
     }
 
     NSSavePanel *panel = [NXTSavePanel savePanel];
-    [panel setAllowedFileTypes:@[@"png", @"tiff", @"jpg"]];
-    [panel setNameFieldStringValue:[@"CapturedImage" stringByAppendingPathExtension:@"png"]];
+    NSString *ext = [self _savedFormatExtension];
+    NSPopUpButton *formatPopUp = nil;
+    [panel setAccessoryView:[self _formatAccessoryViewSelecting:ext popUp:&formatPopUp]];
+    [self _applyFormatExtension:ext toPanel:panel];
+    [panel setNameFieldStringValue:[@"CapturedImage" stringByAppendingPathExtension:ext]];
     [panel setMessage:NSLocalizedString(@"Choose a location to save the image.",
                                         @"Save panel message")];
 
-    if ([panel runModal] != NSModalResponseOK) return NO;
+    NSModalResponse response = [panel runModal];
+    [panel setAccessoryView:nil]; // the panel is shared; leave it as found
+    if (response != NSModalResponseOK) return NO;
+
+    // The extension typed in the name wins over the pop-up: it decides the
+    // format. Remember the pop-up choice for the next save.
+    [[NSUserDefaults standardUserDefaults]
+        setObject:[[formatPopUp selectedItem] representedObject]
+           forKey:kGrabSaveFormatKey];
 
     NSURL *url = [panel URL];
-    NSString *ext = [[url pathExtension] lowercaseString];
+    ext = [[url pathExtension] lowercaseString];
     NSData *data  = [self _imageDataFromImage:image withExtension:ext];
     if (!data) return NO;
 
@@ -109,23 +123,98 @@ void GrabDraw_releaseWindow(NSWindow *w) {
     return YES;
 }
 
+#pragma mark - Save format
+
+
+// Title of each entry in the Format pop-up and its main extension.
++ (NSArray<NSArray<NSString *> *> *)_saveFormats {
+    return @[ @[@"PNG",  @"png"],
+              @[@"JPEG", @"jpg"],
+              @[@"TIFF", @"tiff"] ];
+}
+
++ (NSString *)_savedFormatExtension {
+    NSString *ext = [[NSUserDefaults standardUserDefaults] stringForKey:kGrabSaveFormatKey];
+    for (NSArray<NSString *> *format in [self _saveFormats]) {
+        if ([format[1] isEqualToString:ext]) return ext;
+    }
+    return @"png";
+}
+
+// Every accepted extension, with `ext` first: the save panel offers its first
+// allowed type when the user types an extension it does not accept.
++ (void)_applyFormatExtension:(NSString *)ext toPanel:(NSSavePanel *)panel {
+    NSMutableArray *types = [@[@"png", @"jpg", @"jpeg", @"tiff", @"tif"] mutableCopy];
+    [types removeObject:ext];
+    [types insertObject:ext atIndex:0];
+    [panel setAllowedFileTypes:types];
+}
+
++ (NSView *)_formatAccessoryViewSelecting:(NSString *)ext
+                                    popUp:(NSPopUpButton **)popUpOut {
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 26)];
+
+    NSTextField *label = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 4, 70, 18)];
+    [label setStringValue:NSLocalizedString(@"Format:", @"Save panel format label")];
+    [label setAlignment:NSRightTextAlignment];
+    [label setEditable:NO];
+    [label setSelectable:NO];
+    [label setBezeled:NO];
+    [label setDrawsBackground:NO];
+    [view addSubview:label];
+
+    NSPopUpButton *popUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(76, 0, 110, 24)
+                                                      pullsDown:NO];
+    for (NSArray<NSString *> *format in [self _saveFormats]) {
+        [popUp addItemWithTitle:format[0]];
+        [[popUp lastItem] setRepresentedObject:format[1]];
+    }
+    [popUp selectItemAtIndex:[popUp indexOfItemWithRepresentedObject:ext]];
+    [popUp setTarget:self];
+    [popUp setAction:@selector(_formatPopUpChanged:)];
+    [view addSubview:popUp];
+
+    if (popUpOut) *popUpOut = popUp;
+    return view;
+}
+
+// Puts the chosen format's extension on the name being typed.
++ (void)_formatPopUpChanged:(NSPopUpButton *)sender {
+    NSSavePanel *panel = (NSSavePanel *)[sender window];
+    if (![panel isKindOfClass:[NSSavePanel class]]) return;
+    NSString *ext  = [[sender selectedItem] representedObject];
+    NSString *name = [panel nameFieldStringValue];
+    if ([name length] == 0) name = @"CapturedImage";
+    [self _applyFormatExtension:ext toPanel:panel];
+    [panel setNameFieldStringValue:
+        [[name stringByDeletingPathExtension] stringByAppendingPathExtension:ext]];
+}
+
 #pragma mark - Private
 
-+ (NSData *)_imageDataFromImage:(NSImage *)image withExtension:(NSString *)ext {
+// Returns the image's bitmap. Captured images already hold one, so it is
+// used directly; any other image goes through a TIFF round trip.
++ (NSBitmapImageRep *)_bitmapRepForImage:(NSImage *)image {
+    for (NSImageRep *rep in [image representations]) {
+        if ([rep isKindOfClass:[NSBitmapImageRep class]]) {
+            return (NSBitmapImageRep *)rep;
+        }
+    }
     NSData *tiffData = [image TIFFRepresentation];
-    if (!tiffData) return nil;
+    return tiffData ? [NSBitmapImageRep imageRepWithData:tiffData] : nil;
+}
 
++ (NSData *)_imageDataFromImage:(NSImage *)image withExtension:(NSString *)ext {
     // GNUstep uses the legacy short enum names (NSPNGFileType, NSJPEGFileType).
     if ([ext isEqualToString:@"png"]) {
-        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithData:tiffData];
-        return [rep representationUsingType:NSPNGFileType properties:@{}];
+        return [[self _bitmapRepForImage:image] representationUsingType:NSPNGFileType
+                                                             properties:@{}];
     }
     if ([ext isEqualToString:@"jpg"] || [ext isEqualToString:@"jpeg"]) {
-        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithData:tiffData];
-        return [rep representationUsingType:NSJPEGFileType
-                                 properties:@{NSImageCompressionFactor: @0.9}];
+        return [[self _bitmapRepForImage:image] representationUsingType:NSJPEGFileType
+                                                             properties:@{NSImageCompressionFactor: @0.9}];
     }
-    return tiffData; // Default: TIFF
+    return [image TIFFRepresentation]; // Default: TIFF
 }
 
 // Fix #10: include screenFrame.origin so windows are correctly positioned on
