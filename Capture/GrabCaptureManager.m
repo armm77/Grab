@@ -283,6 +283,17 @@ static dispatch_once_t     _sharedInstanceToken = 0;
                                        waitUntilDone:NO];
 }
 
+#pragma mark - Capture result
+
+// Stores the captured image, shows it in a result window and plays the
+// closing shutter sound. Must run on the main thread: capture threads call it
+// via -performSelectorOnMainThread: rather than the libdispatch main queue.
+- (void)_presentCapturedImage:(NSImage *)image {
+    [[GrabSession sharedSession] setCapturedImage:image];
+    [GrabDraw showImage:image];
+    [[GrabAudioManager sharedManager] playCloseShutterAsync];
+}
+
 #pragma mark - Core resource guard (shared by Screen and Window capture)
 
 // Returns YES if all core assets required by Screen and Window capture are
@@ -383,17 +394,9 @@ static dispatch_once_t     _sharedInstanceToken = 0;
             return;
         }
 
-        [[GrabSession sharedSession]
-            performSelectorOnMainThread:@selector(setCapturedImage:)
-                             withObject:image
-                          waitUntilDone:YES];
-        [GrabDraw performSelectorOnMainThread:@selector(showImage:)
-                                   withObject:image
-                                waitUntilDone:YES];
-        [[GrabAudioManager sharedManager]
-            performSelectorOnMainThread:@selector(playCloseShutterAsync)
-                             withObject:nil
-                          waitUntilDone:NO];
+        [self performSelectorOnMainThread:@selector(_presentCapturedImage:)
+                               withObject:image
+                            waitUntilDone:YES];
     }
 }
 
@@ -428,17 +431,9 @@ static dispatch_once_t     _sharedInstanceToken = 0;
         // Wait for OpenShutter to finish before showing the image window.
         [[GrabAudioManager sharedManager] playSound:GrabSoundOpenShutter];
 
-        [[GrabSession sharedSession]
-            performSelectorOnMainThread:@selector(setCapturedImage:)
-                             withObject:image
-                          waitUntilDone:YES];
-        [GrabDraw performSelectorOnMainThread:@selector(showImage:)
-                                   withObject:image
-                                waitUntilDone:YES];
-        [[GrabAudioManager sharedManager]
-            performSelectorOnMainThread:@selector(playCloseShutterAsync)
-                             withObject:nil
-                          waitUntilDone:NO];
+        [self performSelectorOnMainThread:@selector(_presentCapturedImage:)
+                               withObject:image
+                            waitUntilDone:YES];
     }
 }
 
@@ -527,17 +522,9 @@ static dispatch_once_t     _sharedInstanceToken = 0;
             return;
         }
 
-        [[GrabSession sharedSession]
-            performSelectorOnMainThread:@selector(setCapturedImage:)
-                             withObject:image
-                          waitUntilDone:YES];
-        [GrabDraw performSelectorOnMainThread:@selector(showImage:)
-                                   withObject:image
-                                waitUntilDone:YES];
-        [[GrabAudioManager sharedManager]
-            performSelectorOnMainThread:@selector(playCloseShutterAsync)
-                             withObject:nil
-                          waitUntilDone:NO];
+        [self performSelectorOnMainThread:@selector(_presentCapturedImage:)
+                               withObject:image
+                            waitUntilDone:YES];
     }
 }
 
@@ -576,17 +563,9 @@ static dispatch_once_t     _sharedInstanceToken = 0;
         // Wait for OpenShutter to finish before showing the image window.
         [[GrabAudioManager sharedManager] playSound:GrabSoundOpenShutter];
 
-        [[GrabSession sharedSession]
-            performSelectorOnMainThread:@selector(setCapturedImage:)
-                             withObject:image
-                          waitUntilDone:YES];
-        [GrabDraw performSelectorOnMainThread:@selector(showImage:)
-                                   withObject:image
-                                waitUntilDone:YES];
-        [[GrabAudioManager sharedManager]
-            performSelectorOnMainThread:@selector(playCloseShutterAsync)
-                             withObject:nil
-                          waitUntilDone:NO];
+        [self performSelectorOnMainThread:@selector(_presentCapturedImage:)
+                               withObject:image
+                            waitUntilDone:YES];
     }
 }
 
