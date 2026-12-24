@@ -8,6 +8,7 @@
 
 #import "GrabController.h"
 #import <stdlib.h>
+#import <objc/runtime.h>
 #import "GrabSession.h"
 #import "GrabPreferencesManager.h"
 #import "GrabResourceManager.h"
@@ -148,6 +149,12 @@
         [GrabDraw saveImageToDisk:[self _activeImage]
                     suggestedName:NSLocalizedString(@"Untitled", @"Name proposed to save an image")];
     }
+}
+
+// Document > Close. The menu item sends -close: to the first responder and no
+// window answers to it, so it arrives here, at the application delegate.
+- (IBAction)close:(id)sender {
+    [[self _activeImageWindow] performClose:sender];
 }
 
 // ── IBActions: Panels ─────────────────────────────────────────────────────────
@@ -333,19 +340,23 @@ static const GrabCursorType kCursorLayout[2][5] = {
 
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
     SEL action = [menuItem action];
+    // Not ==: the selector of an item from the nib and the one compiled here can
+    // be different pointers with the same name.
+
     // While the camera waits, only Choose Cursor... stays available.
-    if (action == @selector(captureScreenSection:) ||
-        action == @selector(captureWindow:)        ||
-        action == @selector(captureFullScreen:)    ||
-        action == @selector(startTimedCapture:)) {
+    if (sel_isEqual(action, @selector(captureScreenSection:)) ||
+        sel_isEqual(action, @selector(captureWindow:)) ||
+        sel_isEqual(action, @selector(captureFullScreen:)) ||
+        sel_isEqual(action, @selector(startTimedCapture:))) {
         return ![[GrabCaptureManager sharedManager] isCapturePending];
     }
+    if (sel_isEqual(action, @selector(close:))) return [self _activeImageWindow] != nil;
     BOOL hasImage = ([self _activeImage] != nil);
-    if (action == @selector(printImage:)         ||
-        action == @selector(copyImage:)          ||
-        action == @selector(saveImage:)          ||
-        action == @selector(saveImageAs:)        ||
-        action == @selector(showInspectorPanel:)) {
+    if (sel_isEqual(action, @selector(printImage:)) ||
+        sel_isEqual(action, @selector(copyImage:)) ||
+        sel_isEqual(action, @selector(saveImage:)) ||
+        sel_isEqual(action, @selector(saveImageAs:)) ||
+        sel_isEqual(action, @selector(showInspectorPanel:))) {
         return hasImage;
     }
     return YES;

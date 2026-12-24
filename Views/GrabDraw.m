@@ -40,9 +40,8 @@ void GrabDraw_releaseWindow(NSWindow *w) {
 
 @interface GrabDraw ()
 + (NSData *)_imageDataFromImage:(NSImage *)image withExtension:(NSString *)ext;
-+ (NSRect)_halfSizeRectForImageSize:(NSSize)size screenFrame:(NSRect)screen;
-+ (NSRect)_centeredRectForImageSize:(NSSize)size screenFrame:(NSRect)screen;
-+ (NSWindow *)_makeWindowWithFrame:(NSRect)frame imageSize:(NSSize)imageSize;
++ (NSWindow *)_makeWindowWithContentSize:(NSSize)size;
++ (void)_cascadeWindow:(NSWindow *)window onScreen:(NSRect)screen;
 + (void)_installImage:(NSImage *)image
              inWindow:(NSWindow *)window
             imageSize:(NSSize)imageSize
@@ -66,11 +65,13 @@ void GrabDraw_releaseWindow(NSWindow *w) {
     // between the captured image size and the reported screen size.
     BOOL isFullScreen = (fabs(image.size.width  - screenFrame.size.width)  < 1.0 &&
                          fabs(image.size.height - screenFrame.size.height) < 1.0);
-    NSRect imageRect  = isFullScreen
-        ? [self _halfSizeRectForImageSize:image.size screenFrame:screenFrame]
-        : [self _centeredRectForImageSize:image.size screenFrame:screenFrame];
+    // The whole screen opens at half size; the rest, with room for the scrollers.
+    NSSize contentSize = isFullScreen
+        ? NSMakeSize(image.size.width / 2.0, image.size.height / 2.0)
+        : NSMakeSize(image.size.width + 20.0, image.size.height + 20.0);
 
-    NSWindow *window = [self _makeWindowWithFrame:imageRect imageSize:image.size];
+    NSWindow *window = [self _makeWindowWithContentSize:contentSize];
+    [self _cascadeWindow:window onScreen:screenFrame];
     if ([window isKindOfClass:[GrabImageWindow class]]) {
         [(GrabImageWindow *)window setCapturedImage:image];
     }
@@ -223,27 +224,45 @@ void GrabDraw_releaseWindow(NSWindow *w) {
     return [image TIFFRepresentation]; // Default: TIFF
 }
 
-// Fix #10: include screenFrame.origin so windows are correctly positioned on
-// secondary monitors where the screen origin is not (0, 0).
-+ (NSRect)_halfSizeRectForImageSize:(NSSize)size screenFrame:(NSRect)screen {
-    CGFloat w  = size.width  / 2.0;
-    CGFloat h  = size.height / 2.0;
-    CGFloat ox = screen.origin.x + (screen.size.width  - w) / 2.0;
-    CGFloat oy = screen.origin.y + (screen.size.height - h) / 2.0;
-    return NSMakeRect(ox, oy, w, h);
+// Places each new capture down and to the right of the previous one, from the
+// same corner as the original Grab, and never exactly over another capture.
++ (void)_cascadeWindow:(NSWindow *)window onScreen:(NSRect)screen {
+    static const CGFloat kLeft = 266.0, kStep = 24.0;
+    static NSInteger position = 0;
+
+    NSSize  size  = [window frame].size;
+    CGFloat room  = MIN(screen.size.width - kLeft - size.width,
+                        screen.size.height - size.height);
+    NSInteger steps = MAX(1, (NSInteger)(room / kStep) + 1);
+
+    NSPoint corner = NSZeroPoint;
+    BOOL taken;
+    do {
+        // Once the bottom is reached, start again a little further right.
+        corner = NSMakePoint(NSMinX(screen) + kLeft + kStep * (position % steps)
+                                            + kStep * (position / steps),
+                             NSMaxY(screen) - kStep * (position % steps));
+        // No room left for more: go back to the first corner, taken or not.
+        if (position > 0 && corner.x > NSMaxX(screen) - kLeft) {
+            position = 0;
+            corner = NSMakePoint(NSMinX(screen) + kLeft, NSMaxY(screen));
+            taken = NO;
+        } else {
+            taken = NO;
+            for (NSWindow *other in _openWindows) {
+                NSRect frame = [other frame];
+                if (fabs(NSMinX(frame) - corner.x) < 2.0 &&
+                    fabs(NSMaxY(frame) - corner.y) < 2.0) taken = YES;
+            }
+        }
+        position++;
+    } while (taken);
+    [window setFrameTopLeftPoint:corner];
 }
 
-+ (NSRect)_centeredRectForImageSize:(NSSize)size screenFrame:(NSRect)screen {
-    CGFloat w  = size.width  + 20.0;
-    CGFloat h  = size.height + 20.0;
-    CGFloat ox = screen.origin.x + (screen.size.width  - w) / 2.0;
-    CGFloat oy = screen.origin.y + (screen.size.height - h) / 2.0;
-    return NSMakeRect(ox, oy, w, h);
-}
-
-+ (NSWindow *)_makeWindowWithFrame:(NSRect)frame imageSize:(NSSize)imageSize {
++ (NSWindow *)_makeWindowWithContentSize:(NSSize)size {
     GrabImageWindow *window =
-        [[GrabImageWindow alloc] initWithContentRect:frame
+        [[GrabImageWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
                                            styleMask:(NSWindowStyleMaskTitled        |
                                                       NSWindowStyleMaskMiniaturizable |
                                                       NSWindowStyleMaskClosable      |

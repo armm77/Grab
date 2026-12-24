@@ -45,6 +45,8 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 @property (nonatomic, assign) BOOL       countdownRunning;
 // Grab's windows taken off the screen during a full-screen capture.
 @property (nonatomic, strong, nullable) NSArray<NSWindow *> *windowsHiddenForCapture;
+// Frame the window manager puts around Grab's icon, unmapped meanwhile; or None.
+@property (nonatomic, assign) Window iconHiddenForCapture;
 @end
 
 #pragma mark - Capture cursor
@@ -56,16 +58,24 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 @property (nonatomic, readonly, nullable) NSData *pixels; // ARGB XcursorPixels
 @property (nonatomic, readonly) unsigned int width;
 @property (nonatomic, readonly) unsigned int height;
+@property (nonatomic, readonly) unsigned int hotX;          // pixel that points
+@property (nonatomic, readonly) unsigned int hotY;
 @property (nonatomic, readonly) unsigned int fallbackShape; // XC_* font cursor
+// YES for the cursors of the Choose Cursor panel: they are drawn into the
+// captured image. NO for the camera pointer, which only shows while aiming.
+@property (nonatomic, readonly) BOOL appearsInImage;
 @end
 
 @implementation GrabCaptureCursor
 
 - (instancetype)initWithImage:(nullable NSImage *)image
+                      hotSpot:(NSPoint)hotSpot
+               appearsInImage:(BOOL)appearsInImage
                 fallbackShape:(unsigned int)fallbackShape {
     self = [super init];
     if (!self) return nil;
-    _fallbackShape = fallbackShape;
+    _fallbackShape  = fallbackShape;
+    _appearsInImage = appearsInImage;
 
     NSBitmapImageRep *rep = nil;
     for (NSImageRep *r in [image representations]) {
@@ -100,6 +110,8 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     _pixels = [data copy];
     _width  = w;
     _height = h;
+    _hotX   = MIN((unsigned int)hotSpot.x, w - 1);
+    _hotY   = MIN((unsigned int)hotSpot.y, h - 1);
     return self;
 }
 
@@ -109,8 +121,8 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     if (_pixels) {
         XcursorImage *ximg = XcursorImageCreate((int)_width, (int)_height);
         if (ximg) {
-            ximg->xhot = _width  / 2;
-            ximg->yhot = _height / 2;
+            ximg->xhot = _hotX;
+            ximg->yhot = _hotY;
             memcpy(ximg->pixels, _pixels.bytes, _pixels.length);
             Cursor cursor = XcursorImageLoadCursor(display, ximg);
             XcursorImageDestroy(ximg);
@@ -118,6 +130,20 @@ static dispatch_once_t     _sharedInstanceToken = 0;
         }
     }
     return XCreateFontCursor(display, _fallbackShape);
+}
+
+// Draws the cursor into `image`, whose top-left pixel is at `origin` on the
+// screen, pointing at `pointer`. Both in X11 root coordinates.
+- (void)drawAtPointer:(NSPoint)pointer
+              inImage:(nullable NSImage *)image
+             atOrigin:(NSPoint)origin {
+    if (!_appearsInImage || !_pixels || !image) return;
+    [GrabImageProcessor drawARGBPixels:_pixels.bytes
+                                 width:_width
+                                height:_height
+                                   atX:(NSInteger)(pointer.x - origin.x) - (NSInteger)_hotX
+                                     y:(NSInteger)(pointer.y - origin.y) - (NSInteger)_hotY
+                               inImage:image];
 }
 
 @end
@@ -220,12 +246,18 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     if (!tiffName) {
         NSImage *pointer = [GrabResourceManager sharedManager].cameraPointerImage;
         if (!pointer) NSLog(@"GrabCaptureManager: CameraPointer cursor unavailable, using XC_hand2.");
-        return [[GrabCaptureCursor alloc] initWithImage:pointer fallbackShape:XC_hand2];
+        return [[GrabCaptureCursor alloc] initWithImage:pointer
+                                                hotSpot:NSMakePoint(8, 8)
+                                         appearsInImage:NO
+                                          fallbackShape:XC_hand2];
     }
 
     NSImage *image = [[GrabResourceManager sharedManager] cursorImageNamed:tiffName];
     if (!image) NSLog(@"GrabCaptureManager: could not load cursor %@, using XC_left_ptr.", tiffName);
-    return [[GrabCaptureCursor alloc] initWithImage:image fallbackShape:XC_left_ptr];
+    return [[GrabCaptureCursor alloc] initWithImage:image
+                                            hotSpot:[GrabPreferencesManager hotSpotForCursorType:type]
+                                     appearsInImage:YES
+                                      fallbackShape:XC_left_ptr];
 }
 
 #pragma mark - Capture result
@@ -265,6 +297,41 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     }
     for (NSWindow *window in hidden) [window orderOut:nil];
     _windowsHiddenForCapture = hidden;
+    [self _setIconHidden:YES];
+}
+
+// Hides or shows Grab's icon at the bottom of the screen. The icon belongs to
+// the window manager, which has reparented it into a frame of its own, so the
+// frame is unmapped and mapped again; the window manager does not mind. An
+// icon kept in the Dock stays, as the Dock is part of the screen.
+- (void)_setIconHidden:(BOOL)hide {
+    Display *display = [self _openDisplay];
+    if (!display) return;
+    GrabXErrorTrapBegin(display);
+    if (!hide) {
+        if (_iconHiddenForCapture != None) XMapWindow(display, _iconHiddenForCapture);
+        _iconHiddenForCapture = None;
+    } else {
+        Window root  = DefaultRootWindow(display);
+        Window frame = (Window)(uintptr_t)[[NSApp iconWindow] windowRef];
+        Window parent = None, rootReturn, *children = NULL;
+        unsigned int count;
+        while (frame != None && XQueryTree(display, frame, &rootReturn, &parent, &children, &count)) {
+            if (children) XFree(children);
+            children = NULL;
+            if (parent == root) break;
+            frame = parent;
+        }
+        XWindowAttributes a;
+        if (frame != None && parent == root && XGetWindowAttributes(display, frame, &a) &&
+            a.map_state == IsViewable &&
+            a.x + a.width < DisplayWidth(display, DefaultScreen(display)) - 8) {
+            XUnmapWindow(display, frame);
+            _iconHiddenForCapture = frame;
+        }
+    }
+    GrabXErrorTrapEnd(display);
+    XCloseDisplay(display);
 }
 
 // Brings back, in their old stacking order, the windows taken off the screen
@@ -274,6 +341,7 @@ static dispatch_once_t     _sharedInstanceToken = 0;
         [window orderFront:nil];
     }
     _windowsHiddenForCapture = nil;
+    if (_iconHiddenForCapture != None) [self _setIconHidden:NO];
 }
 
 #pragma mark - Core resource guard (shared by Screen and Window capture)
@@ -350,8 +418,10 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     @autoreleasepool {
         Display *display = [self _openDisplay];
         Window targetWindow = None;
+        NSPoint pointer = NSZeroPoint;
         if (!display ||
             ![self _waitForClickedWindow:(wholeScreen ? NULL : &targetWindow)
+                                 atPoint:&pointer
                                onDisplay:display
                                   cursor:captureCursor]) {
             if (display) XCloseDisplay(display);
@@ -374,7 +444,10 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 
         // targetWindow stays None for a full-screen capture.
         if (targetWindow == None) [self _hideForScreenCapture];
-        NSImage *image = [self _captureWindow:targetWindow onDisplay:display];
+        NSImage *image = [self _captureWindow:targetWindow
+                                    onDisplay:display
+                                       cursor:captureCursor
+                                      atPoint:pointer];
         XCloseDisplay(display);
 
         if (!image) {
@@ -396,18 +469,22 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 - (void)_doFullScreenCapture {
     _pendingCaptureTimer = nil; // fired — clear the reference
     [_animationController closePanel];
-    [NSThread detachNewThreadSelector:@selector(_doFullScreenCaptureThread)
-                             toTarget:self
-                           withObject:nil];
+    GrabCaptureCursor *cursor = [self _prepareCaptureCursor];
+    [NSThread detachNewThreadWithBlock:^{
+        [self _doFullScreenCaptureThreadWithCursor:cursor];
+    }];
 }
 
-- (void)_doFullScreenCaptureThread {
+- (void)_doFullScreenCaptureThreadWithCursor:(GrabCaptureCursor *)cursor {
     @autoreleasepool {
         Display *display = [self _openDisplay];
         if (!display) return;
 
         [self _hideForScreenCapture];
         NSImage *image = [self _captureFullScreenOnDisplay:display];
+        [cursor drawAtPointer:[self _pointerOnDisplay:display]
+                      inImage:image
+                     atOrigin:NSZeroPoint];
         XCloseDisplay(display);
 
         if (!image) {
@@ -435,8 +512,10 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 // a window that vanished meanwhile, and returns YES. Pass NULL as windowOut
 // to only wait for the click. Returns NO when the pointer could not be
 // grabbed or no click arrived; the capture should abort.
+// *pointOut is where the click was, in root coordinates.
 // Releases the pointer grab and the cursor in every case.
 - (BOOL)_waitForClickedWindow:(Window *)windowOut
+                       atPoint:(NSPoint *)pointOut
                      onDisplay:(Display *)display
                         cursor:(GrabCaptureCursor *)captureCursor {
     Window root   = DefaultRootWindow(display);
@@ -457,6 +536,7 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     XUngrabPointer(display, CurrentTime);
     XFreeCursor(display, cursor);
     if (!clicked) return NO;
+    *pointOut = NSMakePoint(event.xbutton.x_root, event.xbutton.y_root);
     if (!windowOut) return YES;
 
     // Walk up the window tree until we reach a direct child of root.
@@ -499,10 +579,28 @@ static dispatch_once_t     _sharedInstanceToken = 0;
                                 rootWindow:root];
 }
 
-// Captures `window`, or the whole screen when it is None.
-- (nullable NSImage *)_captureWindow:(Window)window onDisplay:(Display *)display {
-    if (window == None) return [self _captureFullScreenOnDisplay:display];
-    return [GrabImageProcessor captureWindow:window display:display];
+// Captures `window`, or the whole screen when it is None, and draws in the
+// image the cursor chosen in the Choose Cursor panel, if any, at `pointer`.
+- (nullable NSImage *)_captureWindow:(Window)window
+                           onDisplay:(Display *)display
+                              cursor:(GrabCaptureCursor *)cursor
+                             atPoint:(NSPoint)pointer {
+    NSPoint origin = NSZeroPoint;
+    NSImage *image = (window == None)
+        ? [self _captureFullScreenOnDisplay:display]
+        : [GrabImageProcessor captureWindow:window display:display origin:&origin];
+    [cursor drawAtPointer:pointer inImage:image atOrigin:origin];
+    return image;
+}
+
+// Where the pointer is now, in root coordinates.
+- (NSPoint)_pointerOnDisplay:(Display *)display {
+    Window root, child;
+    int x = 0, y = 0, winX, winY;
+    unsigned int mask;
+    XQueryPointer(display, DefaultRootWindow(display), &root, &child,
+                  &x, &y, &winX, &winY, &mask);
+    return NSMakePoint(x, y);
 }
 
 #pragma mark - Section capture
@@ -558,6 +656,9 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     Display *display = [self _openDisplay];
     if (!display) return nil;
     NSImage *image = [self _captureFullScreenOnDisplay:display];
+    [[self _prepareCaptureCursor] drawAtPointer:[self _pointerOnDisplay:display]
+                                        inImage:image
+                                       atOrigin:NSZeroPoint];
     XCloseDisplay(display);
     return image;
 }
@@ -579,8 +680,15 @@ static dispatch_once_t     _sharedInstanceToken = 0;
     NSImage *image = nil;
     Window targetWindow = None;
     GrabCaptureCursor *captureCursor = [self _prepareCaptureCursor];
-    if ([self _waitForClickedWindow:&targetWindow onDisplay:display cursor:captureCursor]) {
-        image = [self _captureWindow:targetWindow onDisplay:display];
+    NSPoint pointer = NSZeroPoint;
+    if ([self _waitForClickedWindow:&targetWindow
+                            atPoint:&pointer
+                          onDisplay:display
+                             cursor:captureCursor]) {
+        image = [self _captureWindow:targetWindow
+                           onDisplay:display
+                              cursor:captureCursor
+                             atPoint:pointer];
     }
     XCloseDisplay(display);
     return image;
@@ -786,8 +894,12 @@ static void _overlayShowLabel(Display *dpy, Window root, XFontStruct *font,
                 rx = ev.xbutton.x_root;
                 ry = ev.xbutton.y_root;
                 rect_x = rx; rect_y = ry;
-                rect_w = 0;  rect_h = 0;
+                // Both ends belong to the selection: it starts as one pixel.
+                rect_w = 1;  rect_h = 1;
                 XChangeActivePointerGrab(display, grabmask, None, CurrentTime);
+                _overlayShowFrame(display, &overlay, rect_x, rect_y, rect_w, rect_h);
+                _overlayShowLabel(display, root, font, &overlay, rx, ry, "1, 1");
+                XFlush(display);
                 break;
 
             case MotionNotify: {
@@ -797,12 +909,15 @@ static void _overlayShowLabel(Display *dpy, Window root, XFontStruct *font,
                 if (btnPressed) {
                     rect_x = (rx < mx) ? rx : mx;
                     rect_y = (ry < my) ? ry : my;
-                    rect_w = abs(mx - rx);
-                    rect_h = abs(my - ry);
+                    rect_w = abs(mx - rx) + 1;
+                    rect_h = abs(my - ry) + 1;
                     _overlayShowFrame(display, &overlay, rect_x, rect_y, rect_w, rect_h);
                     snprintf(text, sizeof(text), "%d, %d", rect_w, rect_h);
                 } else {
-                    snprintf(text, sizeof(text), "%d, %d", mx, my);
+                    // Pixels are numbered from 1 and from the bottom of the
+                    // screen, as in PostScript and in the original Grab.
+                    snprintf(text, sizeof(text), "%d, %d", mx + 1,
+                             DisplayHeight(display, DefaultScreen(display)) - my);
                 }
                 _overlayShowLabel(display, root, font, &overlay, mx, my, text);
                 XFlush(display);

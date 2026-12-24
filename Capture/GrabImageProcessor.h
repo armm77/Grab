@@ -63,10 +63,29 @@ int  GrabXErrorTrapEnd(Display *display);
  *
  * @param window   The Window to capture.
  * @param display  An open X11 Display connection. Must not be NULL.
+ * @param origin   On return, where the top-left pixel of the image is on the
+ *                 screen, in root coordinates.
  * @return         A new NSImage, or nil on failure.
  */
 + (nullable NSImage *)captureWindow:(Window)window
-                            display:(Display *)display;
+                            display:(Display *)display
+                             origin:(NSPoint *)origin;
+
+/**
+ * Draws a small ARGB picture, such as a cursor, into a captured image. The
+ * parts that fall outside the image are left out.
+ *
+ * @param pixels  width × height values 0xAARRGGBB, top row first.
+ * @param x       Column of the image for the left column of the picture.
+ * @param y       Row of the image, from the top, for its top row.
+ * @param image   An image returned by the methods above.
+ */
++ (void)drawARGBPixels:(const unsigned int *)pixels
+                 width:(NSInteger)width
+                height:(NSInteger)height
+                   atX:(NSInteger)x
+                     y:(NSInteger)y
+               inImage:(NSImage *)image;
 
 @end
 

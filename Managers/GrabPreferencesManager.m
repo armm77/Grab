@@ -93,4 +93,14 @@ static dispatch_once_t         _sharedInstanceToken = 0;
     }
 }
 
++ (NSPoint)hotSpotForCursorType:(GrabCursorType)type {
+    switch (type) {
+        case GrabCursorTypeArrowCursor:   return NSMakePoint(1, 1);   // the tip
+        case GrabCursorTypeGenericCursor: return NSMakePoint(1, 1);
+        case GrabCursorTypeIbeamCursor:   return NSMakePoint(7, 8);
+        case GrabCursorTypePointerCursor: return NSMakePoint(1, 14);  // the finger
+        default:                          return NSMakePoint(8, 8);   // the centre
+    }
+}
+
 @end

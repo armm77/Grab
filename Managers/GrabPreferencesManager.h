@@ -64,6 +64,9 @@ typedef NS_ENUM(NSInteger, GrabCursorType) {
 /// (which uses the main bundle's CameraPointer.tiff instead).
 + (nullable NSString *)tiffNameForCursorType:(GrabCursorType)type;
 
+/// The pixel of a cursor that points, from its top-left corner.
++ (NSPoint)hotSpotForCursorType:(GrabCursorType)type;
+
 // ── Persistence ───────────────────────────────────────────────────────────────
 
 /// Writes all pending changes to disk immediately.

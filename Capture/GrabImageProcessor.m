@@ -228,7 +228,9 @@ static inline unsigned char _channelValue(unsigned long pixel, GrabChannel c) {
 
 #pragma mark - Public: Window capture
 
-+ (NSImage *)captureWindow:(Window)window display:(Display *)display {
++ (NSImage *)captureWindow:(Window)window
+                   display:(Display *)display
+                    origin:(NSPoint *)origin {
     // Every request below can fail if the window is destroyed or moved while
     // we work; trap X errors so they abort this capture instead of the app.
     GrabXErrorTrapBegin(display);
@@ -291,6 +293,8 @@ static inline unsigned char _channelValue(unsigned long pixel, GrabChannel c) {
         }
     }
 
+    *origin = visibleRect.origin;
+
     XRaiseWindow(display, window);
     XSync(display, False);
     usleep(50000); // 50 ms — enough for one repaint cycle on any hardware
@@ -314,6 +318,38 @@ static inline unsigned char _channelValue(unsigned long pixel, GrabChannel c) {
         return nil;
     }
     return image;
+}
+
+#pragma mark - Public: Cursor
+
++ (void)drawARGBPixels:(const unsigned int *)pixels
+                 width:(NSInteger)width
+                height:(NSInteger)height
+                   atX:(NSInteger)x
+                     y:(NSInteger)y
+               inImage:(NSImage *)image {
+    // Captured images hold one 24-bit RGB bitmap, see _bitmapRepFromXImage:.
+    NSBitmapImageRep *rep = (NSBitmapImageRep *)[[image representations] firstObject];
+    if (![rep isKindOfClass:[NSBitmapImageRep class]] || [rep bitsPerPixel] != 24) return;
+
+    unsigned char *data   = [rep bitmapData];
+    NSInteger rowBytes    = [rep bytesPerRow];
+    NSInteger imageWidth  = [rep pixelsWide];
+    NSInteger imageHeight = [rep pixelsHigh];
+
+    for (NSInteger row = 0; row < height; row++) {
+        if (y + row < 0 || y + row >= imageHeight) continue;
+        for (NSInteger col = 0; col < width; col++) {
+            if (x + col < 0 || x + col >= imageWidth) continue;
+            unsigned int   src = pixels[row * width + col];
+            unsigned int   a   = src >> 24;
+            unsigned char *dst = data + (y + row) * rowBytes + (x + col) * 3;
+            for (int c = 0; c < 3; c++) {
+                unsigned int value = (src >> (16 - 8 * c)) & 0xFF;
+                dst[c] = (unsigned char)((value * a + dst[c] * (255 - a) + 127) / 255);
+            }
+        }
+    }
 }
 
 @end
