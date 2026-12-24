@@ -1,5 +1,5 @@
 {
-    "## Comment" = "Do NOT change this file, Gorm maintains it";
+    "## Comment" = "Do NOT change this file, Designer maintains it";
     FirstResponder = {
 	Actions = (
 	    "captureFullScreen:",
@@ -13,7 +13,8 @@
 	    "showInfoPanel:",
 	    "showInspectorPanel:",
 	    "startTimedCapture:",
-	    "toggleAudio:"
+	    "toggleAudio:",
+	    "saveImageAs:"
 	);
 	Super = NSObject;
     };
@@ -30,7 +31,8 @@
 	    "showHelpPanel:",
 	    "showInfoPanel:",
 	    "showCursorPanel:",
-	    "showInspectorPanel:"
+	    "showInspectorPanel:",
+	    "saveImageAs:"
 	);
 	Outlets = (
 	    audioMenuItem,

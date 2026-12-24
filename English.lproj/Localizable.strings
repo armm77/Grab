@@ -35,7 +35,8 @@
 "Could not capture section of screen image." = "Could not capture section of screen image.";
 "Could not open screen X11." = "Could not open screen X11.";
 "Could not capture screen image." = "Could not capture screen image.";
-"Untitled.png" = "Untitled.png";
+"Untitled%ld" = "Untitled%ld";
+"Untitled" = "Untitled";
 "Save changes to %@?" = "Save changes to %@?";
 "Choose a location to save the image." = "Choose a location to save the image.";
 "Image data is nil." = "Image data is nil.";

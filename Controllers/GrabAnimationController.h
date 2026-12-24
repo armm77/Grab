@@ -44,6 +44,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// Closes the panel and releases it. Safe to call if already closed.
 - (void)closePanel;
 
+/// YES while the camera panel is on screen: a Window, Screen or Timed Screen
+/// capture is waiting for the user.
+- (BOOL)isPanelShown;
+
 /// Returns the screen point where the panel rests in its final position
 /// (bottom-left corner of the panel frame). Used by callers that need to
 /// place the panel directly at the destination when no origin is available.

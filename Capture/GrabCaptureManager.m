@@ -43,6 +43,8 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 @property (nonatomic, strong) NSTimer   *pendingCaptureTimer;
 @property (nonatomic, assign) NSInteger  currentCountdownFrame;
 @property (nonatomic, assign) BOOL       countdownRunning;
+// Grab's windows taken off the screen during a full-screen capture.
+@property (nonatomic, strong, nullable) NSArray<NSWindow *> *windowsHiddenForCapture;
 @end
 
 #pragma mark - Capture cursor
@@ -232,9 +234,46 @@ static dispatch_once_t     _sharedInstanceToken = 0;
 // closing shutter sound. Must run on the main thread: capture threads call it
 // via -performSelectorOnMainThread: rather than the libdispatch main queue.
 - (void)_presentCapturedImage:(NSImage *)image {
+    [self _restoreWindowsAfterScreenCapture];
     [[GrabSession sharedSession] setCapturedImage:image];
     [GrabDraw showImage:image];
     [[GrabAudioManager sharedManager] playCloseShutterAsync];
+}
+
+// The original Grab hides itself before snapping the whole screen, so its
+// menus and panels are not in the picture. Called on a capture thread: takes
+// Grab's windows off the screen on the main thread and gives the other
+// applications time to repaint what they covered. -[NSApp hide:] is not used:
+// the window manager hides asynchronously, too late for the capture, and the
+// result window then stays black. -_presentCapturedImage: puts them back.
+- (void)_hideForScreenCapture {
+    [self performSelectorOnMainThread:@selector(_orderOutWindowsForScreenCapture)
+                           withObject:nil
+                        waitUntilDone:YES];
+    [NSThread sleepForTimeInterval:0.5];
+}
+
+- (void)_orderOutWindowsForScreenCapture {
+    // Front to back first, so they come back in the same stacking order;
+    // then the menus, which -orderedWindows leaves out.
+    NSMutableArray *hidden = [NSMutableArray array];
+    NSArray *all = [[NSApp orderedWindows] arrayByAddingObjectsFromArray:[NSApp windows]];
+    for (NSWindow *window in all) {
+        if (![window isVisible] || window == [NSApp iconWindow] ||
+            [hidden containsObject:window]) continue;
+        [hidden addObject:window];
+    }
+    for (NSWindow *window in hidden) [window orderOut:nil];
+    _windowsHiddenForCapture = hidden;
+}
+
+// Brings back, in their old stacking order, the windows taken off the screen
+// for a full-screen capture. Nothing to do for the other captures.
+- (void)_restoreWindowsAfterScreenCapture {
+    for (NSWindow *window in [_windowsHiddenForCapture reverseObjectEnumerator]) {
+        [window orderFront:nil];
+    }
+    _windowsHiddenForCapture = nil;
 }
 
 #pragma mark - Core resource guard (shared by Screen and Window capture)
@@ -334,12 +373,16 @@ static dispatch_once_t     _sharedInstanceToken = 0;
                                            waitUntilDone:YES];
 
         // targetWindow stays None for a full-screen capture.
+        if (targetWindow == None) [self _hideForScreenCapture];
         NSImage *image = [self _captureWindow:targetWindow onDisplay:display];
         XCloseDisplay(display);
 
         if (!image) {
             NSLog(@"GrabCaptureManager: %@ capture returned nil image.",
                   wholeScreen ? @"full-screen" : @"window");
+            [self performSelectorOnMainThread:@selector(_restoreWindowsAfterScreenCapture)
+                                   withObject:nil
+                                waitUntilDone:NO];
             return;
         }
 
@@ -363,11 +406,15 @@ static dispatch_once_t     _sharedInstanceToken = 0;
         Display *display = [self _openDisplay];
         if (!display) return;
 
+        [self _hideForScreenCapture];
         NSImage *image = [self _captureFullScreenOnDisplay:display];
         XCloseDisplay(display);
 
         if (!image) {
             NSLog(@"GrabCaptureManager: full-screen capture (timed) returned nil image.");
+            [self performSelectorOnMainThread:@selector(_restoreWindowsAfterScreenCapture)
+                                   withObject:nil
+                                waitUntilDone:NO];
             return;
         }
 
@@ -790,6 +837,10 @@ static void _overlayShowLabel(Display *dpy, Window root, XFontStruct *font,
 }
 
 #pragma mark - Timed capture
+
+- (BOOL)isCapturePending {
+    return [_animationController isPanelShown];
+}
 
 - (void)cancelPendingCapture {
     [_countdownTimer invalidate];

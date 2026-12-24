@@ -35,7 +35,8 @@
 "Could not capture section of screen image." = "No se pudo capturar la sección de la imagen de pantalla.";
 "Could not open screen X11." = "No se pudo abrir la pantalla X11.";
 "Could not capture screen image." = "No se pudo capturar la imagen de pantalla.";
-"Untitled.png" = "Sin título.png";
+"Untitled%ld" = "SinTítulo%ld";
+"Untitled" = "SinTítulo";
 "Save changes to %@?" = "¿Guardar cambios en %@?";
 "Choose a location to save the image." = "Elija una ubicación para guardar la imagen.";
 "Image data is nil." = "Los datos de la imagen son nulos.";

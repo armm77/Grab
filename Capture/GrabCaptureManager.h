@@ -74,6 +74,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSImage *)captureWindowNow;
 
 /**
+ * YES while a Window, Screen or Timed Screen capture waits for the user;
+ * the menu disables the capture commands meanwhile, as the original Grab.
+ */
+- (BOOL)isCapturePending;
+
+/**
  * Cancels any pending capture timers. Call from -applicationWillTerminate:.
  */
 - (void)cancelPendingCapture;

@@ -58,6 +58,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (IBAction)printImage:(id)sender;
 - (IBAction)copyImage:(id)sender;
 - (IBAction)saveImage:(id)sender;
+- (IBAction)saveImageAs:(id)sender;
 
 // ── IBActions: Panels ─────────────────────────────────────────────────────────
 - (IBAction)showHelpPanel:(id)sender;

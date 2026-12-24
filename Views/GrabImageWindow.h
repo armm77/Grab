@@ -27,10 +27,17 @@ NS_ASSUME_NONNULL_BEGIN
 /// The captured image held by this window. Used by the Save action.
 @property (nonatomic, strong) NSImage *capturedImage;
 
-/// Shows the save panel for capturedImage. On success the window takes the
-/// saved file name as its title and is marked as not edited, so closing it
-/// no longer asks to save. Returns NO if the user cancelled or saving failed.
+/// The file the image was last saved to; nil until it is saved.
+@property (nonatomic, strong, nullable) NSURL *fileURL;
+
+/// Saves capturedImage to fileURL, or asks where with the save panel when it
+/// has never been saved. On success the window takes the file name as its
+/// title and is marked as not edited, so closing it no longer asks to save.
+/// Returns NO if the user cancelled or saving failed.
 - (BOOL)saveImage;
+
+/// Always asks where to save with the save panel, then saves as -saveImage.
+- (BOOL)saveImageAs;
 
 @end
 

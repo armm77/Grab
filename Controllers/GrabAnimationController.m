@@ -65,8 +65,13 @@ static const NSTimeInterval kTravelTickInterval = 0.016;  // ~60 fps
                                                 styleMask:NSWindowStyleMaskBorderless
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
+    // The camera stays on screen while the user works in other applications,
+    // until it is clicked, as in the original Grab (panels hide by default).
+    [panel setHidesOnDeactivate:NO];
     [panel makeKeyAndOrderFront:nil];
     [panel setLevel:NSStatusWindowLevel];
+    // The capture commands are disabled while the camera waits.
+    [[NSApp mainMenu] update];
 
     NSButton *button = [[NSButton alloc]
         initWithFrame:NSMakeRect(0, 0, kPanelSize, kPanelSize)];
@@ -121,6 +126,10 @@ static CGFloat linearstep(CGFloat t) {
     }
 }
 
+- (BOOL)isPanelShown {
+    return _iconPanel != nil;
+}
+
 - (void)closePanel {
     [_travelTimer invalidate];
     _travelTimer = nil;
@@ -137,6 +146,7 @@ static CGFloat linearstep(CGFloat t) {
     _currentEyeFrame = 0;
     _pendingTarget   = nil;
     _pendingAction   = NULL;
+    [[NSApp mainMenu] update];
 }
 
 // ── Motion-driven eye animation ───────────────────────────────────────────────

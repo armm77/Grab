@@ -103,12 +103,12 @@ static inline unsigned char _channelValue(unsigned long pixel, GrabChannel c) {
                                                 pixelsWide:(NSInteger)width
                                                 pixelsHigh:(NSInteger)height
                                              bitsPerSample:8
-                                           samplesPerPixel:4
-                                                  hasAlpha:YES
+                                           samplesPerPixel:3
+                                                  hasAlpha:NO
                                                   isPlanar:NO
                                             colorSpaceName:NSDeviceRGBColorSpace
-                                               bytesPerRow:(NSInteger)(4 * width)
-                                              bitsPerPixel:32];
+                                               bytesPerRow:(NSInteger)(3 * width)
+                                              bitsPerPixel:24];
     if (!rep) {
         NSLog(@"GrabImageProcessor: failed to allocate NSBitmapImageRep (%lu×%lu).",
               (unsigned long)width, (unsigned long)height);
@@ -154,14 +154,13 @@ static inline unsigned char _channelValue(unsigned long pixel, GrabChannel c) {
 
         for (NSUInteger y = 0; y < height; y++) {
             const unsigned char *row = src + y * bpl;
-            unsigned char       *dst = data + y * width * 4;
+            unsigned char       *dst = data + y * width * 3;
             for (NSUInteger x = 0; x < width; x++) {
                 const unsigned char *px = row + x * 4;
                 dst[0] = px[rByte]; // R
                 dst[1] = px[gByte]; // G
                 dst[2] = px[bByte]; // B
-                dst[3] = 0xFF;      // A
-                dst += 4;
+                dst += 3;
             }
         }
         return rep;
@@ -178,14 +177,13 @@ static inline unsigned char _channelValue(unsigned long pixel, GrabChannel c) {
     GrabChannel g = _channelForMask(xImage->green_mask);
     GrabChannel b = _channelForMask(xImage->blue_mask);
     for (NSUInteger y = 0; y < height; y++) {
-        unsigned char *dst = data + y * width * 4;
+        unsigned char *dst = data + y * width * 3;
         for (NSUInteger x = 0; x < width; x++) {
             unsigned long pixel = XGetPixel(xImage, (int)x, (int)y);
             dst[0] = _channelValue(pixel, r);
             dst[1] = _channelValue(pixel, g);
             dst[2] = _channelValue(pixel, b);
-            dst[3] = 0xFF;
-            dst += 4;
+            dst += 3;
         }
     }
 

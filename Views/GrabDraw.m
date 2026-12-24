@@ -84,7 +84,8 @@ void GrabDraw_releaseWindow(NSWindow *w) {
     _retainResultWindow(window);
 }
 
-+ (nullable NSURL *)saveImageToDisk:(NSImage *)image {
++ (nullable NSURL *)saveImageToDisk:(NSImage *)image
+                      suggestedName:(NSString *)name {
     if (!image) {
         NSLog(@"GrabDraw: saveImageToDisk called with nil image.");
         return nil;
@@ -95,11 +96,13 @@ void GrabDraw_releaseWindow(NSWindow *w) {
     NSPopUpButton *formatPopUp = nil;
     [panel setAccessoryView:[self _formatAccessoryViewSelecting:ext popUp:&formatPopUp]];
     [self _applyFormatExtension:ext toPanel:panel];
-    [panel setNameFieldStringValue:[@"CapturedImage" stringByAppendingPathExtension:ext]];
     [panel setMessage:NSLocalizedString(@"Choose a location to save the image.",
                                         @"Save panel message")];
 
-    NSModalResponse response = [panel runModal];
+    // GNUstep's -runModal proposes the last file saved, not the name field,
+    // so pass the proposed name directly.
+    NSString *file = [[name stringByDeletingPathExtension] stringByAppendingPathExtension:ext];
+    NSModalResponse response = [panel runModalForDirectory:[panel directory] file:file];
     [panel setAccessoryView:nil]; // the panel is shared; leave it as found
     if (response != NSModalResponseOK) return nil;
 
@@ -110,17 +113,20 @@ void GrabDraw_releaseWindow(NSWindow *w) {
            forKey:kGrabSaveFormatKey];
 
     NSURL *url = [panel URL];
-    ext = [[url pathExtension] lowercaseString];
+    return [self writeImage:image toURL:url] ? url : nil;
+}
+
++ (BOOL)writeImage:(NSImage *)image toURL:(NSURL *)url {
+    NSString *ext = [[url pathExtension] lowercaseString];
     NSData *data  = [self _imageDataFromImage:image withExtension:ext];
-    if (!data) return nil;
+    if (!data) return NO;
 
     NSError *error = nil;
     BOOL ok = [data writeToURL:url options:NSDataWritingAtomic error:&error];
     if (!ok) {
         NSLog(@"GrabDraw: failed to save — %@", error.localizedDescription);
-        return nil;
     }
-    return url;
+    return ok;
 }
 
 #pragma mark - Save format
@@ -138,7 +144,7 @@ void GrabDraw_releaseWindow(NSWindow *w) {
     for (NSArray<NSString *> *format in [self _saveFormats]) {
         if ([format[1] isEqualToString:ext]) return ext;
     }
-    return @"png";
+    return @"tiff"; // Grab's own format, as on NeXTSTEP
 }
 
 // Every accepted extension, with `ext` first: the save panel offers its first
@@ -244,7 +250,13 @@ void GrabDraw_releaseWindow(NSWindow *w) {
                                                       NSWindowStyleMaskResizable)
                                              backing:NSBackingStoreBuffered
                                                defer:NO];
-    [window setTitle:NSLocalizedString(@"Untitled.png", @"Default window title for new image")];
+    // Numbered like the original Grab: Untitled1.tiff, Untitled2.tiff...
+    static NSInteger untitledCount = 0;
+    untitledCount++;
+    NSString *base = [NSString stringWithFormat:
+        NSLocalizedString(@"Untitled%ld", @"Title of a new capture window; %ld is its number"),
+        (long)untitledCount];
+    [window setTitle:[base stringByAppendingPathExtension:[self _savedFormatExtension]]];
     // Must be NO under ARC: the default YES would send an extra -release on
     // close, causing a double-free. Lifetime is managed by _openWindows above.
     [window setReleasedWhenClosed:NO];

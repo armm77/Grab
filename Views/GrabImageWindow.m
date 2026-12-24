@@ -17,8 +17,16 @@
 @implementation GrabImageWindow
 
 - (BOOL)saveImage {
-    NSURL *url = [GrabDraw saveImageToDisk:_capturedImage];
+    if (!_fileURL) return [self saveImageAs];
+    if (![GrabDraw writeImage:_capturedImage toURL:_fileURL]) return NO;
+    [self setDocumentEdited:NO];
+    return YES;
+}
+
+- (BOOL)saveImageAs {
+    NSURL *url = [GrabDraw saveImageToDisk:_capturedImage suggestedName:[self title]];
     if (!url) return NO;
+    _fileURL = url;
     [self setTitle:[url lastPathComponent]];
     [self setDocumentEdited:NO];
     return YES;

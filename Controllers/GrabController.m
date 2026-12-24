@@ -136,7 +136,17 @@
     if (window) {
         [window saveImage];
     } else {
-        [GrabDraw saveImageToDisk:[self _activeImage]];
+        [self saveImageAs:sender];
+    }
+}
+
+- (IBAction)saveImageAs:(id)sender {
+    GrabImageWindow *window = [self _activeImageWindow];
+    if (window) {
+        [window saveImageAs];
+    } else {
+        [GrabDraw saveImageToDisk:[self _activeImage]
+                    suggestedName:NSLocalizedString(@"Untitled", @"Name proposed to save an image")];
     }
 }
 
@@ -323,10 +333,18 @@ static const GrabCursorType kCursorLayout[2][5] = {
 
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
     SEL action = [menuItem action];
+    // While the camera waits, only Choose Cursor... stays available.
+    if (action == @selector(captureScreenSection:) ||
+        action == @selector(captureWindow:)        ||
+        action == @selector(captureFullScreen:)    ||
+        action == @selector(startTimedCapture:)) {
+        return ![[GrabCaptureManager sharedManager] isCapturePending];
+    }
     BOOL hasImage = ([self _activeImage] != nil);
     if (action == @selector(printImage:)         ||
         action == @selector(copyImage:)          ||
         action == @selector(saveImage:)          ||
+        action == @selector(saveImageAs:)        ||
         action == @selector(showInspectorPanel:)) {
         return hasImage;
     }
@@ -416,9 +434,9 @@ static const GrabCursorType kCursorLayout[2][5] = {
 
 - (void)_refreshInspectorFieldsWithImage:(nullable NSImage *)image {
     if (!image) {
-        [_widthField    setStringValue:@"0000"];
-        [_heightField   setStringValue:@"0000"];
-        [_depthField    setStringValue:@"0000"];
+        [_widthField    setStringValue:@""];
+        [_heightField   setStringValue:@""];
+        [_depthField    setStringValue:@""];
         [_alphaCheckbox setState:NSControlStateValueOff];
         return;
     }
@@ -436,11 +454,11 @@ static const GrabCursorType kCursorLayout[2][5] = {
                     ? [(NSBitmapImageRep *)rep bitsPerPixel]
                     : rep.bitsPerSample;
     [_widthField  setStringValue:
-        [NSString stringWithFormat:@"%04ld", (long)rep.pixelsWide]];
+        [NSString stringWithFormat:@"%ld", (long)rep.pixelsWide]];
     [_heightField setStringValue:
-        [NSString stringWithFormat:@"%04ld", (long)rep.pixelsHigh]];
+        [NSString stringWithFormat:@"%ld", (long)rep.pixelsHigh]];
     [_depthField  setStringValue:
-        [NSString stringWithFormat:@"%04ld", (long)depth]];
+        [NSString stringWithFormat:@"%ld", (long)depth]];
     [_alphaCheckbox setState:rep.hasAlpha
                             ? NSControlStateValueOn
                             : NSControlStateValueOff];

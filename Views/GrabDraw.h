@@ -39,9 +39,18 @@ NS_ASSUME_NONNULL_BEGIN
  * Presents a save panel and writes image to the chosen location.
  *
  * @param image  The NSImage to save. If nil, logs and returns nil.
+ * @param name   File name the panel proposes; its extension is replaced by
+ *               the format last chosen.
  * @return       The file written, or nil if the user cancelled or the save failed.
  */
-+ (nullable NSURL *)saveImageToDisk:(nullable NSImage *)image;
++ (nullable NSURL *)saveImageToDisk:(nullable NSImage *)image
+                      suggestedName:(NSString *)name;
+
+/**
+ * Writes image to url, in the format its extension names (TIFF when the
+ * extension is not PNG or JPEG). Returns NO and logs when writing fails.
+ */
++ (BOOL)writeImage:(NSImage *)image toURL:(NSURL *)url;
 
 @end
 
