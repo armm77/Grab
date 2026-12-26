@@ -12,6 +12,25 @@
 
 GNUSTEP_INSTALLATION_DOMAIN = LOCAL
 
+# Neither sudo nor every terminal has the environment of NEXTSPACE, which says
+# where gnustep-make is and has its tools, such as pl2link, in the PATH.
+ifeq ($(strip $(GNUSTEP_MAKEFILES)),)
+GNUSTEP_MAKEFILES := $(firstword $(wildcard \
+  /Developer/Makefiles \
+  /usr/NextSpace/System/Library/Makefiles \
+  /usr/GNUstep/System/Library/Makefiles \
+  /usr/local/share/GNUstep/Makefiles \
+  /usr/share/GNUstep/Makefiles))
+endif
+ifeq ($(strip $(GNUSTEP_MAKEFILES)),)
+$(error gnustep-make was not found. Load the environment of GNUstep first)
+endif
+ifeq ($(shell command -v pl2link 2>/dev/null),)
+empty :=
+export PATH := $(PATH):$(subst $(empty) $(empty),:,$(wildcard \
+  /usr/NextSpace/bin /usr/local/NextSpace/bin /Library/bin))
+endif
+
 include $(GNUSTEP_MAKEFILES)/common.make
 
 # ── App metadata ───────────────────────────────────────────────────────────────

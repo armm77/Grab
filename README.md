@@ -1,6 +1,6 @@
 # Grab 0.9.1
 
-Screen capture application for NEXTSPACE on GNU/Linux (X11).
+Screen capture application for NEXTSPACE on GNU/Linux and FreeBSD (X11).
 Modular refactoring: clean architecture, ARC, NEXTSPACE integration.
 
 This application is intended to be a recreation of the excellent and original **Grab** application created by **Keith Bernstein** and developed for the [NeXTSTEP](https://en.wikipedia.org/wiki/NeXTSTEP)/[OPENSTEP](https://en.wikipedia.org/wiki/OpenStep).
@@ -32,20 +32,41 @@ This application is intended to be a recreation of the excellent and original **
 | X11 / libX11 | 21.1.21 | Screen capture |
 | libXcursor | 1.2.3 | Custom cursors |
 
+NEXTSPACE has the first five. The rest, if they are missing:
+
+Fedora:
+
+```sh
+sudo dnf install clang libX11-devel libXext-devel libXcursor-devel
+```
+
+Debian:
+
+```sh
+sudo apt install clang libx11-dev libxext-dev libxcursor-dev
+```
+
+FreeBSD:
+
+```sh
+sudo pkg install gmake libX11 libXext libXcursor
+```
+
 ---
 
 ## Building
 
-```sh
-# Source the NEXTSPACE environment
-. /usr/NextSpace/Makefiles/GNUstep.sh
+On FreeBSD use `gmake` instead of `make`:
 
-# Build — must use clang (same compiler as all NEXTSPACE apps)
-make CC=clang
+```sh
+make
 
 # Install to /Applications
-sudo -E make install
+sudo make install
 ```
+
+The environment of NEXTSPACE does not have to be loaded: `make` looks for it. If
+it is somewhere else, load it before with its `GNUstep.sh`.
 
 ### Launching
 
