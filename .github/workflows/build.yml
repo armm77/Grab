@@ -1,0 +1,61 @@
+name: Build
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debian 13
+            image: debian:13
+            install: apt-get -q -y update && apt-get -q -y install
+            packages: sudo curl cmake clang git make libx11-dev libxext-dev libxcursor-dev
+          - name: Fedora 44
+            image: fedora:44
+            install: dnf -y install
+            packages: sudo curl cmake clang git make which binutils binutils-gold openssh-clients libX11-devel libXext-devel libXcursor-devel
+    env:
+      DEBIAN_FRONTEND: noninteractive
+
+    steps:
+      - name: Install packages
+        run: ${{ matrix.install }} ${{ matrix.packages }}
+
+      - name: Build and install NEXTSPACE
+        run: |
+          git clone --depth 1 https://github.com/trunkmaster/nextspace /tmp/nextspace
+          cd /tmp/nextspace/Packaging/Sources
+          for step in 0_build_libdispatch 1_build_libcorefoundation 2_build_libobjc2 \
+                      3_build_core 3_build_tools-make 4_build_libwraster \
+                      5_build_libs-base 6_build_libs-gui 7_build_libs-back \
+                      8_build_Frameworks; do
+            echo "::group::$step"
+            ./$step.sh || exit 1
+            echo "::endgroup::"
+          done
+
+      - uses: actions/checkout@v7
+
+      # The GNUmakefile finds the environment of NEXTSPACE by itself.
+      - name: Build Grab
+        run: |
+          make
+          test -x Grab.app/Grab
